@@ -16,6 +16,7 @@
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
+import { skillsSection } from "./skills.js"
 
 export const MAX_BYTES = 512 * 1024
 
@@ -97,17 +98,4 @@ function readFile(file) {
 /** Mirrors InstructionDiscovery.render. */
 export function renderFiles(files) {
   return files.map((file) => `Instructions from: ${file.path}\n${file.content}`).join("\n\n")
-}
-
-function skillsSection(skills) {
-  if (!skills || skills.length === 0) return ""
-  const lines = skills.map((s) => `- ${s.name}: ${s.description} (load with the skill tool)`)
-  return [
-    "## Skills",
-    "",
-    "Available skills. When a task matches a skill, load it with the skill tool first",
-    "and follow its instructions:",
-    "",
-    ...lines,
-  ].join("\n")
 }

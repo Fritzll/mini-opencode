@@ -17,8 +17,8 @@ import { toolSchemas as buildSchemas } from "../../tools/index.js"
 import { toChatMessages } from "../../provider/openai.js"
 import { Event } from "../../bus.js"
 
-const MAX_STEPS_PROMPT = "This is your final step. Answer in plain text with completed work, what remains, and the next action."
-const CONTINUE_AFTER_OUTPUT_LIMIT = "Your last response reached the output token limit. Continue where it ended and break the remaining work into smaller pieces."
+const MAX_STEPS_PROMPT = "This is your last step: tools won't run. Reply with what you did, what's left, and what to do next."
+const CONTINUE_AFTER_OUTPUT_LIMIT = "Your last response hit the output token limit (stop reason: length). Do not apologize, recap, or repeat yourself. Break the remaining work into smaller pieces."
 const CONTINUE_AFTER_EMPTY_RESPONSE = "Your previous response had no visible output. Continue and produce a visible response."
 
 export function createRunner(deps) {
@@ -28,6 +28,7 @@ export function createRunner(deps) {
     inbox,
     provider,
     tools,
+    sessionTools,
     permission,
     systemPrompt,
     instructions = { load: () => "" },
@@ -38,7 +39,7 @@ export function createRunner(deps) {
     contextWindow,
     compactionThreshold = contextCeiling(contextWindow, provider.maxTokens),
   } = deps
-  const schemas = buildSchemas(tools)
+  const builtinSchemas = buildSchemas(tools)
 
   // Synthetic messages are context, not input: written straight to history so the next
   // attempt sees them (mirrors SessionEvent.Synthetic).
@@ -93,11 +94,20 @@ export function createRunner(deps) {
           )
           for (const item of pending.items) {
             const alreadyCommitted = committed.has(item.id)
+            const { text, skills } = item
             if (!alreadyCommitted) {
-              store.append(sessionID, Event.UserMessage, { sessionID, text: item.text, inboxID: item.id })
+              store.append(sessionID, Event.UserMessage, {
+                sessionID,
+                text,
+                ...(skills?.length ? { skills } : {}),
+                inboxID: item.id,
+              })
             }
             inbox.promote(sessionID, [item])
-            if (!alreadyCommitted) bus.publish(Event.UserMessage, { sessionID, text: item.text })
+            if (!alreadyCommitted) {
+              const mentions = skills?.map(({ id, name, mention }) => ({ id, name, mention }))
+              bus.publish(Event.UserMessage, { sessionID, text, ...(mentions?.length ? { skills: mentions } : {}) })
+            }
           }
         }
         return { _tag: "Ready", step }
@@ -123,6 +133,9 @@ export function createRunner(deps) {
         const system = instructionText ? `${systemPrompt}\n${instructionText}` : systemPrompt
         const chatMessages = toChatMessages(system, transcript, { replayReasoning })
         if (lastStep) chatMessages.push({ role: "assistant", content: MAX_STEPS_PROMPT })
+        const connectedTools = sessionTools?.(sessionID) ?? []
+        const availableTools = connectedTools.length ? [...tools, ...connectedTools] : tools
+        const schemas = connectedTools.length ? [...builtinSchemas, ...buildSchemas(connectedTools)] : builtinSchemas
 
         // Proactive compaction check before the request goes out.
         const estimate = checkSize ? estimateTokens(chatMessages, schemas) : undefined
@@ -139,7 +152,7 @@ export function createRunner(deps) {
           store,
           bus,
           provider,
-          tools,
+          tools: availableTools,
           chatMessages,
           toolSchemas: schemas,
           permission,

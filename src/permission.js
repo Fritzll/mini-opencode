@@ -25,11 +25,11 @@ export class PermissionGate {
     if (tool.permission === "allow") return
     if (this.#always.has(tool.name)) return
     const question = describe(tool, args)
-    const answer = await askUntilAborted(() => this.#ask(question, context), signal)
+    const answer = await askUntilAborted(() => this.#ask(question, { ...context, external: Boolean(tool.mcp) }), signal)
     signal?.throwIfAborted()
     if (answer === "always") this.#always.add(tool.name)
     if (answer !== "yes" && answer !== "always") {
-      throw new PermissionDeclined(`The user declined this ${tool.name} call`)
+      throw new PermissionDeclined("The user declined this tool call")
     }
   }
 }
@@ -53,9 +53,10 @@ async function askUntilAborted(ask, signal) {
 }
 
 function describe(tool, args) {
+  if (tool.mcp) return `Allow MCP server ${tool.mcp.server} to run ${tool.mcp.tool}?\n${JSON.stringify(args, null, 2)}`
   switch (tool.name) {
     case "shell":
-      return `Allow command?\n  ${args.command}\n  (cwd: ${args.cwd ?? "."})`
+      return `Allow command?\n  ${args.command}\n  (cwd: ${args.workdir ?? "."})`
     case "write":
       return `Allow writing ${args.path}?\n  ${preview(args.content)}`
     case "edit":

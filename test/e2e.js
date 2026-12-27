@@ -239,6 +239,11 @@ scenario("compaction: context overflow → summarize → retry succeeds", async 
     s.store.create(sessionID, "test")
     await s.execution.prompt(sessionID, "verify compaction")
 
+    const [, summaryRequest, nudgedRequest] = mock.bodies("sc-overflow")
+    assert.match(summaryRequest.messages.at(-1).content, /^You MUST summarize the conversation above/)
+    assert.match(nudgedRequest.messages.at(-1).content, /^The previous response did not fill in/)
+    assert.equal(summaryRequest.tools, undefined)
+
     const events = s.store.events(sessionID)
     assert.ok(events.some((e) => e.type === "session.compaction.started"), "compaction started")
     const done = events.find((e) => e.type === "session.compaction.done")
@@ -248,8 +253,13 @@ scenario("compaction: context overflow → summarize → retry succeeds", async 
     assert.equal(lastAnswer(s.store, sessionID), "Recovered after compaction.")
     await s.execution.prompt(sessionID, "the next prompt")
     const history = mock.bodies("sc-overflow").at(-1).messages
+    assert.match(history[1].content, /^<conversation-checkpoint>\n/)
     assert.ok(history.some((m) => m.content === "Recovered after compaction."))
     assert.ok(history.some((m) => m.content === "the next prompt"))
+    await s.execution.enqueueControl(sessionID, "compact")
+    const updateRequest = mock.bodies("sc-overflow").at(-2)
+    assert.match(updateRequest.messages[0].content, /^<conversation-checkpoint>\n/)
+    assert.match(updateRequest.messages.at(-1).content, /^Update the existing checkpoint in the conversation above/)
   } finally {
     fs.rmSync(s.tmp, { recursive: true, force: true })
   }
@@ -282,8 +292,8 @@ scenario("compaction: shrinks an oversized summary request and keeps a complete 
     })
     assert.equal(result.status, "completed")
     assert.equal(requests.length, 2)
-    assert.ok(requests[1].messages[1].content.length < requests[0].messages[1].content.length)
-    assert.ok(!requests[1].messages[1].content.includes("Read the guide."), "newest exchange is retained verbatim")
+    assert.ok(requests[1].messages[0].content.length < requests[0].messages[0].content.length)
+    assert.ok(!requests[1].messages[0].content.includes("Read the guide."), "newest exchange is retained verbatim")
     assert.equal(requests[1].maxTokens, 153)
 
     const lowered = toChatMessages("system", s.store.transcript(sessionID))
@@ -301,8 +311,8 @@ scenario("compaction: a prompt still over the estimate after compaction proceeds
   const provider = {
     async *stream({ messages }) {
       requests.push(messages)
-      const compacting = messages.some((m) => m.content.includes("COMPACTION REQUEST"))
-      yield { type: "text", delta: compacting ? "Long summary. ".repeat(100) : "Finished." }
+      const compacting = messages.some((m) => m.content.includes("You MUST summarize the conversation above"))
+      yield { type: "text", delta: compacting ? `## Objective\n${"Long summary. ".repeat(100)}` : "Finished." }
       yield { type: "finish", reason: "stop" }
     },
   }
@@ -468,7 +478,7 @@ scenario("read tool lists and pages directories alongside ordinary text reads", 
     ].join("\n"))
     assert.equal(await read.execute({ path: ".", offset: 3 }, context), "Read directory ., entries 3-3\na-file.txt")
     assert.equal(await read.execute({ path: "a-dir" }, context), "Read directory a-dir, 0 entries")
-    assert.equal(await read.execute({ path: "a-file.txt", offset: 2 }, context), "2: second line")
+    assert.equal(await read.execute({ path: "a-file.txt", offset: 2 }, context), "Read file a-file.txt, lines 2-2\n2: second line")
     await assert.rejects(read.execute({ path: ".", offset: -1 }, context), /Directory offset/)
   } finally {
     fs.rmSync(file, { force: true })

@@ -36,6 +36,7 @@ export function createApp(options) {
     home,
     ask, // (question: string) => Promise<"yes" | "no" | "always">
     agent = {},
+    sessionTools,
     retryBaseMs,
     compactionThreshold,
   } = options
@@ -64,6 +65,8 @@ export function createApp(options) {
     inbox,
     provider,
     tools,
+    sessionTools,
+    skills,
     permission,
     systemPrompt,
     instructions,

@@ -1,16 +1,24 @@
 {
   "name": "mini-opencode",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "A minimal AI chat agent mirroring the OpenCode architecture: event-sourced sessions, inbox/drain loop, streamed tool calls, permission gate, skills. Works with any OpenAI-compatible server (Ollama, LM Studio, vLLM...).",
   "type": "module",
   "license": "MIT",
-  "engines": { "node": ">=20" },
-  "bin": { "mini-opencode": "src/cli.js" },
+  "engines": {
+    "node": ">=20"
+  },
+  "bin": {
+    "mini-opencode": "src/cli.js"
+  },
   "scripts": {
     "start": "node src/cli.js",
     "web": "node src/server.js",
     "mock": "node test/mock-server.js",
     "e2e": "node test/e2e.js",
-    "web-e2e": "node test/web-e2e.js"
+    "web-e2e": "node test/web-e2e.js",
+    "mcp-e2e": "node test/mcp-e2e.js"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/client": "2.6.0"
   }
 }

@@ -8,9 +8,12 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
+import { execFile } from "node:child_process"
+import { promisify } from "node:util"
 
 import { startMockServer } from "./mock-server.js"
 import { startServer } from "../src/server.js"
+import { renderSkill } from "../src/skills.js"
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
 
@@ -231,6 +234,65 @@ try {
     "queued during Stop",
   ], "Resume runs each retained prompt exactly once and in order")
   console.log("PASS  web: Stop parks queued prompts across restart and Resume drains them in order")
+
+  await srv.close()
+  const skillWorkspace = path.join(tmp, "skill-workspace")
+  fs.mkdirSync(skillWorkspace)
+  fs.cpSync(path.join(root, ".opencode", "skill"), path.join(skillWorkspace, ".opencode", "skill"), { recursive: true })
+  const renamedSkill = path.join(skillWorkspace, ".opencode", "skill", "review-work", "SKILL.md")
+  fs.mkdirSync(path.dirname(renamedSkill))
+  fs.writeFileSync(renamedSkill, "---\nname: Review work\ndescription: Check pending changes.\n---\nSummarize the pending changes.\n")
+  const directSkillOptions = { ...serverOptions, model: "sc-plain", cwd: skillWorkspace, home: path.join(tmp, "no-global-skills") }
+  srv = await startServer(directSkillOptions)
+  const { sessionID: skillSession } = await (await post("/api/session")).json()
+  const skillPrompt = `/api/sessions/${skillSession}/prompt`
+  const skillEvents = await subscribe(skillSession)
+  const originalText = "Use @git-basics, @git-basics and @note-keeper. Email me@note-keeper or mention @unknown."
+  const gitSkill = renderSkill(srv.app.skills.find((skill) => skill.name === "git-basics"))
+  const noteSkill = renderSkill(srv.app.skills.find((skill) => skill.name === "note-keeper"))
+  const reviewSkill = renderSkill(srv.app.skills.find((skill) => skill.id === "review-work"))
+  assert.equal((await post(skillPrompt, { text: originalText })).status, 200)
+  assert.equal((await waitForEvent(skillEvents, "message.user")).properties.text, originalText)
+  await waitForEvent(skillEvents, "session.idle")
+  assert.ok(!skillEvents.some((event) => event.type === "message.part.tool.called"))
+  const [request] = mock.bodies("sc-plain")
+  assert.match(request.messages[0].content, /The user may also invoke a skill directly\./)
+  assert.deepEqual(request.messages.at(-1), { role: "user", content: gitSkill + noteSkill + originalText })
+  const { messages: skillHistory } = await (await fetch(`${srv.url}/api/sessions/${skillSession}/messages`)).json()
+  assert.equal(skillHistory.find((message) => message.role === "user").content, originalText)
+
+  const rejected = await post(skillPrompt, { text: "missed skill", skills: [{ id: "missing-skill" }] })
+  assert.equal(rejected.status, 400)
+  assert.deepEqual(await rejected.json(), { error: "Skill not found: missing-skill", field: "skills" })
+  assert.equal(mock.bodies("sc-plain").length, 1)
+
+  await post(`/api/sessions/${skillSession}/interrupt`)
+  const queuedSkillText = "Queue this with @note-keeper"
+  assert.equal((await post(skillPrompt, { text: queuedSkillText, deferIfParked: true })).status, 200)
+  assert.equal(mock.bodies("sc-plain").length, 1)
+  await srv.close()
+  srv = await startServer(directSkillOptions)
+  const replayedSkills = await subscribe(skillSession)
+  assert.equal((await post(`/api/sessions/${skillSession}/resume`)).status, 200)
+  await waitForEvent(replayedSkills, "session.idle")
+  const resumedSkillRequest = mock.bodies("sc-plain").at(-1)
+  assert.ok(resumedSkillRequest.messages.some((message) => message.content === gitSkill + noteSkill + originalText))
+  assert.equal(resumedSkillRequest.messages.at(-1)?.content, noteSkill + queuedSkillText)
+
+  const { sessionID: explicitSkillID } = await (await post("/api/session")).json()
+  const explicitSkillEvents = await subscribe(explicitSkillID)
+  assert.equal((await post(`/api/sessions/${explicitSkillID}/prompt`, { skills: [{ id: "review-work" }] })).status, 200)
+  await waitForEvent(explicitSkillEvents, "session.idle")
+  assert.deepEqual(mock.bodies("sc-plain").at(-1)?.messages.at(-1), { role: "user", content: reviewSkill })
+  console.log("PASS  web: direct skill attachments reach the model, preserve prompt text, and survive queue restart")
+
+  const cliText = "/git-basics show the repository status"
+  const { stdout } = await promisify(execFile)(process.execPath,
+    [path.join(root, "src", "cli.js"), "-s", mock.url, "-m", "sc-plain", "--data-dir", path.join(tmp, "cli"), "-p", cliText],
+    { cwd: skillWorkspace, timeout: 10_000 })
+  assert.equal(stdout.trim(), "All done.")
+  assert.equal(mock.bodies("sc-plain").at(-1)?.messages.at(-1)?.content, gitSkill + cliText)
+  console.log("PASS  CLI: leading /skill-id attaches a skill in print mode")
 } catch (err) {
   failed++
   console.log(`FAIL  web: ${err.message}`)

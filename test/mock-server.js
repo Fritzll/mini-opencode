@@ -9,7 +9,7 @@
 //                 already present in the messages)
 //   sc-flaky      first request 503s (retry path), then behaves like sc-tool
 //   sc-overflow   first request 400s with a context-length error (compaction path),
-//                 answers the COMPACTION REQUEST with a summary, then recovers
+//                 answers the summary request, then recovers
 //   sc-denied     always asks for shell (the e2e declines it → the turn must stop)
 //   sc-plain      one text answer (system-prompt / instruction assertions)
 //   sc-interleave two tool calls streamed as interleaved deltas (completion rules)
@@ -32,6 +32,7 @@ const MODELS = [
   "sc-nofinish",
   "sc-queued",
   "sc-slowtool",
+  "sc-mcp",
   "mock-model",
 ]
 
@@ -52,11 +53,18 @@ export async function startMockServer({ port = 0 } = {}) {
         captured.push({ model, n, body })
 
         const isCompaction = body.messages.some(
-          (m) => typeof m.content === "string" && m.content.includes("COMPACTION REQUEST"),
+          (m) => m.role === "user" && typeof m.content === "string" && m.content.includes("You MUST use this format for your response"),
         )
         const toolResults = body.messages.filter((m) => m.role === "tool").map((m) => String(m.content))
         const hasSkill = toolResults.some((t) => t.includes("Git basics"))
         const hasBash = toolResults.some((t) => t.includes("canary-ok"))
+
+        if (isCompaction) {
+          const nudged = body.messages.at(-1)?.content?.startsWith("The previous response did not fill in")
+          return sse(res, textChunks(model === "sc-overflow" && !nudged
+            ? "An unstructured summary."
+            : "## Objective\n- The user asked for a task. Earlier work is compressed here."))
+        }
 
         if (model === "sc-denied") {
           return sse(res, toolCallChunks([{ id: "call_shell_1", name: "shell", args: { command: "echo should-not-run" } }]))
@@ -65,7 +73,6 @@ export async function startMockServer({ port = 0 } = {}) {
           return json(res, 503, { error: { message: "server overloaded, retry" } })
         }
         if (model === "sc-overflow") {
-          if (isCompaction) return sse(res, textChunks("Summary: the user asked for a task; earlier work is compressed here."))
           if (n === 1) {
             return json(res, 400, {
               error: { message: "This model's maximum context length is 4096 tokens. However, your messages resulted in 9999 tokens. Please reduce the length of the messages." },
@@ -75,6 +82,16 @@ export async function startMockServer({ port = 0 } = {}) {
         }
         if (model === "sc-plain") {
           return sse(res, textChunks("All done."))
+        }
+        if (model === "sc-mcp") {
+          if (toolResults.length) return sse(res, textChunks(toolResults.at(-1)))
+          const tool = body.tools?.find(({ function: fn }) => fn.name.startsWith("mcp_lookup_"))
+          if (!tool) return sse(res, textChunks("No MCP lookup tool is connected."))
+          return sse(res, toolCallChunks([{
+            id: "call_mcp_lookup",
+            name: tool.function.name,
+            args: { query: ["mini", "opencode"] },
+          }]))
         }
         if (model === "sc-interleave") {
           const done = toolResults.filter((t) => t.includes("interleave-ok")).length
@@ -110,7 +127,6 @@ export async function startMockServer({ port = 0 } = {}) {
         }
 
         // sc-tool and the default route: stateless progression by what the history holds.
-        if (isCompaction) return sse(res, textChunks("Summary: the user asked for a task; earlier work is compressed here."))
         if (!hasSkill) {
           return sse(res, toolCallChunks([{ id: "call_skill_1", name: "skill", args: { id: "git-basics" } }]))
         }

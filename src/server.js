@@ -2,19 +2,20 @@
 // HTTP server hosting the agent stack + the browser UI — mirrors opencode's
 // server/client split (packages/server): the services run here and any UI is
 // just a client of them (web/index.html in the browser, src/cli.js in the
-// terminal). Zero dependencies.
+// terminal).
 //
 // Wire protocol (used by web/index.html and test/web-e2e.js):
 //   GET  /                                the chat UI
 //   GET  /api/config                      model, baseURL, workspace, skills
 //   GET  /api/sessions                    list session ids
 //   POST /api/session                     create a session → { sessionID }
-//   POST /api/sessions/:id/prompt         { text, delivery?, deferIfParked? } → { ok }
+//   POST /api/sessions/:id/prompt         { text, skills?, delivery?, deferIfParked? } → { ok }
 //   POST /api/sessions/:id/interrupt      abort the turn and park the queue
 //   POST /api/sessions/:id/resume         resume the parked queue
 //   POST /api/sessions/:id/compact        queue manual compaction
 //   GET  /api/sessions/:id/status         { running, steps, usage, queue }
 //   GET  /api/sessions/:id/messages       projected history (for rendering on load)
+//   GET, POST, DELETE /api/sessions/:id/mcp  inspect, connect, or disconnect the chat's MCP server
 //   POST /api/permission                  { sessionID?, id, answer } → resolves a parked question
 //   GET  /api/events?session=             SSE stream, including pending permission questions
 //
@@ -30,6 +31,8 @@ import { randomBytes } from "node:crypto"
 
 import { createApp } from "./app.js"
 import { Event } from "./bus.js"
+import { skillID, SkillNotFoundError } from "./skills.js"
+import { McpConnectionError, McpConnections } from "./mcp.js"
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const WEB_DIR = path.join(HERE, "..", "web")
@@ -62,6 +65,7 @@ export async function startServer(options = {}) {
   // publishes a bus event; the browser answers via POST /api/permission.
   const pending = new Map()
   const recoveredSessions = new Set()
+  const mcp = new McpConnections()
   let app // assigned below; ask() only runs during a drain, long after
   app = createApp({
     cwd,
@@ -81,9 +85,10 @@ export async function startServer(options = {}) {
     replayReasoning,
     agent,
     retryBaseMs,
-    ask: (question, { sessionID, signal } = {}) => {
+    sessionTools: (sessionID) => mcp.tools(sessionID),
+    ask: (question, { sessionID, signal, external } = {}) => {
       if (signal?.aborted) return Promise.resolve("no")
-      if (yes) return Promise.resolve("always")
+      if (yes && !external) return Promise.resolve("always")
       return new Promise((resolve) => {
         const id = randomBytes(8).toString("hex")
         const request = { id, sessionID, question }
@@ -182,7 +187,7 @@ export async function startServer(options = {}) {
         reasoningEffort,
         baseURL: app.baseURL,
         cwd: app.cwd,
-        skills: app.skills.map((s) => ({ name: s.name, description: s.description })),
+        skills: app.skills.map((s) => ({ id: skillID(s), name: s.name, description: s.description })),
       })
     }
     if (req.method === "GET" && p === "/api/sessions") {
@@ -195,18 +200,60 @@ export async function startServer(options = {}) {
     }
 
     let m
+    if ((m = p.match(/^\/api\/sessions\/([^/]+)\/mcp$/))) {
+      const sessionID = m[1]
+      const loopback = ["127.0.0.1", "localhost", "::1"].includes(host)
+      if ((loopback && !["127.0.0.1", "localhost", "[::1]"].includes(url.hostname)) ||
+          (req.headers.origin && req.headers.origin !== url.origin)) {
+        return json(res, 403, { error: "MCP connections must be managed from this Mini OpenCode instance." })
+      }
+      if (!store.list().includes(sessionID)) return json(res, 404, { error: "Session not found." })
+      if (req.method === "GET") return json(res, 200, { connection: mcp.get(sessionID) })
+      if (req.method === "DELETE") {
+        await mcp.disconnect(sessionID)
+        return json(res, 200, { connection: null })
+      }
+      if (req.method === "POST") {
+        if (!/^application\/json(?:\s*;|$)/i.test(req.headers["content-type"] ?? "")) {
+          return json(res, 415, { error: "Send the MCP configuration as JSON." })
+        }
+        const body = await readBody(req)
+        if (typeof body?.url !== "string" || (body.token !== undefined && typeof body.token !== "string")) {
+          return json(res, 400, { error: "Enter an MCP server URL and an optional access token." })
+        }
+        try {
+          const connection = await mcp.connect(sessionID, { url: body.url.trim(), token: body.token?.trim() })
+          return json(res, 200, { connection })
+        } catch (error) {
+          if (error instanceof McpConnectionError) return json(res, error.status, { error: error.message })
+          throw error
+        }
+      }
+    }
     if (req.method === "POST" && (m = p.match(/^\/api\/sessions\/([^/]+)\/prompt$/))) {
       const sessionID = m[1]
       const body = await readBody(req)
-      const text = String(body.text ?? "").trim()
-      if (!text) return json(res, 400, { error: "empty prompt" })
+      const skills = body.skills
+      if (skills !== undefined && (!Array.isArray(skills) || !skills.every(validSkillAttachment))) {
+        return json(res, 400, { error: "Invalid skill attachments", field: "skills" })
+      }
+      const submittedText = String(body.text ?? "")
+      const text = skills?.length ? submittedText : submittedText.trim()
+      if (!text.trim() && !skills?.length) return json(res, 400, { error: "empty prompt" })
       ensureSession(sessionID)
       // The turn runs in the background; the UI follows it on the SSE stream
       // and learns when it ends via the session.idle event.
-      const promise = execution.prompt(sessionID, text, {
-        delivery: body.delivery === "steer" ? "steer" : "input",
-        deferIfParked: body.deferIfParked === true,
-      })
+      let promise
+      try {
+        promise = execution.prompt(sessionID, text, {
+          skills,
+          delivery: body.delivery === "steer" ? "steer" : "input",
+          deferIfParked: body.deferIfParked === true,
+        })
+      } catch (error) {
+        if (error instanceof SkillNotFoundError) return json(res, 400, { error: error.message, field: "skills" })
+        throw error
+      }
       if (!inbox.isParked(sessionID)) followDrain(sessionID, promise)
       publishQueue(sessionID)
       return json(res, 200, { ok: true })
@@ -308,7 +355,8 @@ export async function startServer(options = {}) {
     server,
     app,
     url: `http://${host}:${addr.port}`,
-    close: () =>
+    close: () => Promise.all([
+      mcp.close(),
       new Promise((resolve) => {
         for (const id of pending.keys()) settlePermission(id, "no")
         for (const res of clients) {
@@ -321,6 +369,7 @@ export async function startServer(options = {}) {
         clients.clear()
         server.close(resolve)
       }),
+    ]),
   }
 }
 
@@ -343,6 +392,15 @@ function json(res, status, body) {
   const text = JSON.stringify(body)
   res.writeHead(status, { "content-type": "application/json", "content-length": Buffer.byteLength(text) })
   res.end(text)
+}
+
+function validSkillAttachment(attachment) {
+  if (!attachment || typeof attachment.id !== "string" || !attachment.id.trim()) return false
+  const { mention } = attachment
+  if (mention === undefined) return true
+  return mention !== null && typeof mention.text === "string" &&
+    Number.isSafeInteger(mention.start) && Number.isSafeInteger(mention.end) &&
+    mention.start >= 0 && mention.end >= mention.start
 }
 
 function sendFile(res, file, type) {

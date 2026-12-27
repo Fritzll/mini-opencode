@@ -76,7 +76,7 @@ export async function attempt(input) {
     }
     // The last step of an agent's allowance refuses tool calls (mirrors step.ts executeTool).
     if (lastStep) {
-      recordResult(call.id, "Error: Tools are disabled on the last step. Answer in plain text.", true)
+      recordResult(call.id, "Error: Tools are disabled on the last step.", true)
       return
     }
     let args

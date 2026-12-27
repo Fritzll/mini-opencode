@@ -5,6 +5,7 @@
 // interrupt() parks the inbox and aborts the active drain, like opencode's doorbell silencing.
 import { createRunner } from "./runner/llm.js"
 import { Event } from "../bus.js"
+import { materializePromptSkills } from "../skills.js"
 
 export class SessionExecution {
   #deps
@@ -24,8 +25,9 @@ export class SessionExecution {
   }
 
   /** Enqueue a prompt (or steer) and wake the session. Resolves when the drain settles. */
-  prompt(sessionID, text, { delivery, deferIfParked = false } = {}) {
-    this.#deps.inbox.enqueue(sessionID, text, { delivery })
+  prompt(sessionID, text, { delivery, deferIfParked = false, skills } = {}) {
+    const attachments = materializePromptSkills(this.#deps.skills ?? [], text, skills)
+    this.#deps.inbox.enqueue(sessionID, text, { delivery, skills: attachments })
     // A follow-up submitted while the UI was running can reach the server after Stop.
     if (deferIfParked && this.#deps.inbox.isParked(sessionID)) return Promise.resolve()
     return this.wake(sessionID)

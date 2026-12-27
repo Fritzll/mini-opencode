@@ -7,19 +7,23 @@ import fs from "node:fs"
 import path from "node:path"
 import { spawn } from "node:child_process"
 import { createInterface } from "node:readline"
+import { renderSkill, skillID } from "../skills.js"
+import { findOccurrences, matchView, missHint } from "./edit-text.js"
+
+// Model-facing wording follows packages/core/src/tool/plugin in OpenCode e8252515bc.
 
 const MAX_OUTPUT = 50_000 // truncate oversized tool output, mirroring ToolOutput.truncate
 const MAX_DIRECTORY_ENTRIES = 2_000
 const SEARCH_LIMIT = 100
 
 export function buildTools({ cwd, skills }) {
-  const skillByName = new Map(skills.map((s) => [s.name, s]))
+  const skillByID = new Map(skills.map((skill) => [skillID(skill), skill]))
 
   const tools = [
     {
       name: "shell",
       description:
-        "Execute a shell command and return its output. Quote file paths containing spaces or special characters. Prefer dedicated read, glob, and grep tools. Commands still running after their timeout are stopped.",
+        "Execute a shell command and return its output. Quote file paths containing spaces or special characters. Prefer dedicated tools over shell commands when possible. Rely on automatic truncation unless filtering the output is more useful. Commands still running after their timeout are stopped.",
       permission: "ask",
       parameters: {
         type: "object",
@@ -50,14 +54,18 @@ export function buildTools({ cwd, skills }) {
     },
     {
       name: "read",
-      description: "Read a file or directory. Returns numbered lines for text files and one name per line for directories. Use offset and limit to read in pages.",
+      description: [
+        "Read the contents of a file or directory. Supports text files.",
+        "Each text line is prefixed by its 1-based line number as <line>: <content>. The prefix is for reference and is not part of the file content. Directory entries are returned one per line.",
+        "Use offset and limit to read large files or directories in sections. Prefer one larger read over many small slices, and use grep to find specific content in large files.",
+      ].join(" "),
       permission: "allow",
       parameters: {
         type: "object",
         properties: {
-          path: { type: "string", minLength: 1, description: "File or directory path, relative to the working directory or absolute" },
-          offset: { type: "integer", description: "1-based line or directory entry, or a negative offset for the last lines of a file" },
-          limit: { type: "integer", minimum: 1, description: "Maximum number of lines or directory entries to read" },
+          path: { type: "string", minLength: 1, description: "File or directory to read" },
+          offset: { type: "integer", description: "The line or directory entry to start reading from (1-based)" },
+          limit: { type: "integer", minimum: 1, description: "The maximum number of lines or directory entries to read (defaults to and capped at 2000)" },
         },
         required: ["path"],
       },
@@ -73,22 +81,26 @@ export function buildTools({ cwd, skills }) {
         const offset = Math.max(1, requestedOffset < 0 ? all.length + requestedOffset + 1 : requestedOffset)
         const limit = Math.min(args.limit ?? MAX_DIRECTORY_ENTRIES, MAX_DIRECTORY_ENTRIES)
         const slice = all.slice(offset - 1, offset - 1 + limit)
-        const numbered = slice.map((line, i) => `${offset + i}: ${line}`).join("\n")
-        const more = offset - 1 + limit < all.length ? `\n(${all.length - (offset - 1 + limit)} more lines)` : ""
-        return truncate(numbered + more)
+        const next = offset + slice.length
+        const output = [
+          slice.length ? `Read file ${args.path}, lines ${offset}-${next - 1}` : `Read file ${args.path}, 0 lines`,
+          ...slice.map((line, i) => `${offset + i}: ${line}`),
+        ]
+        if (next <= all.length) output.push(`[Output truncated. Continue reading with offset: ${next}]`)
+        return truncate(output.join("\n"))
       },
     },
     {
       name: "glob",
-      description: "Find files by glob pattern. Use patterns like **/*.js and read the matching paths to inspect their contents.",
+      description: 'Search file paths using a glob pattern (examples: "**/*.ts", "src/**/*.tsx").',
       permission: "allow",
       parameters: {
         type: "object",
         properties: {
-          pattern: { type: "string", minLength: 1, description: "Glob pattern to match against file paths" },
-          path: { type: "string", minLength: 1, description: "Directory to search. Defaults to the working directory" },
-          hidden: { type: "boolean", description: "Include hidden files and directories" },
-          limit: { type: "integer", minimum: 1, description: "Maximum number of paths to return, default 100" },
+          pattern: { type: "string", minLength: 1, description: "Glob pattern to match files against" },
+          path: { type: "string", minLength: 1, description: "Directory to search. Defaults to the current working directory." },
+          hidden: { type: "boolean", description: "Include hidden files and directories (default: false)." },
+          limit: { type: "integer", minimum: 1, description: `Maximum number of matching files to return (default: ${SEARCH_LIMIT})` },
         },
         required: ["pattern"],
       },
@@ -102,23 +114,23 @@ export function buildTools({ cwd, skills }) {
         else flags.push("--glob=!**/.*")
         const { results, truncated } = await runSearch(flags, ["."], directory, signal, args.limit, (line) => path.resolve(directory, line))
         if (results.length === 0) return "No files found"
-        if (truncated) results.push(`(Results limited to ${results.length} files. Use a narrower path or pattern.)`)
+        if (truncated) results.push("", searchTruncation(results.length))
         return truncate(results.join("\n"))
       },
     },
     {
       name: "grep",
-      description: "Search file contents by regular expression or literal text. Returns matching paths and line numbers.",
+      description: "Search file contents using ripgrep's regular expression syntax or literal text matching. Use it to locate specific code, symbols, or text patterns, and narrow searches with `path` or `include`. Returns matching file paths, line numbers, and line previews.",
       permission: "allow",
       parameters: {
         type: "object",
         properties: {
-          pattern: { type: "string", minLength: 1, description: "Search pattern in ripgrep regex syntax, or literal text when literal is true" },
-          path: { type: "string", minLength: 1, description: "File or directory to search. Defaults to the working directory" },
-          include: { type: "string", minLength: 1, description: "Glob filter for files, such as *.js" },
-          literal: { type: "boolean", description: "Match the search pattern as literal text" },
-          caseSensitive: { type: "boolean", description: "Match case exactly, default true" },
-          limit: { type: "integer", minimum: 1, description: "Maximum number of matching lines to return, default 100" },
+          pattern: { type: "string", minLength: 1, description: "Regular expression or literal text to match in file contents." },
+          path: { type: "string", minLength: 1, description: "File or directory to search. Defaults to the current working directory." },
+          include: { type: "string", minLength: 1, description: 'Glob pattern to filter files (for example, "*.js" or "*.{ts,tsx}")' },
+          literal: { type: "boolean", description: "Treat `pattern` as exact text instead of a regular expression (default: false). When true, alternation (`|`) and other regex operators are matched literally; omit `literal` for regex searches." },
+          caseSensitive: { type: "boolean", description: "Use case-sensitive matching (default: true)." },
+          limit: { type: "integer", minimum: 1, description: `Maximum number of matching lines to return (default: ${SEARCH_LIMIT})` },
         },
         required: ["pattern"],
       },
@@ -143,71 +155,81 @@ export function buildTools({ cwd, skills }) {
           }
         })
         if (results.length === 0) return "No matches found"
-        const output = [`Found ${results.length} match${results.length === 1 ? "" : "es"}`]
+        const output = [`Found ${results.length} matches`]
         let previousPath
         for (const match of results) {
           if (match.path !== previousPath) output.push(`\n${match.path}:`)
           output.push(`  Line ${match.line}: ${match.text}`)
           previousPath = match.path
         }
-        if (truncated) output.push(`\n(Results limited to ${results.length} matches. Use a narrower path or pattern.)`)
+        if (truncated) output.push("", searchTruncation(results.length))
         return truncate(output.join("\n"))
       },
     },
     {
       name: "write",
-      description: "Create or overwrite a file in the workspace. Parent directories are created automatically.",
+      description: "Writes a file to the local filesystem, overwriting if one exists.\n\nMissing parent directories are created automatically.\n\nUse this tool to create new files or overwrite existing files. For partial changes, use the edit tool instead.",
       permission: "ask",
       parameters: {
         type: "object",
         properties: {
-          path: { type: "string", minLength: 1, description: "File path, relative to the working directory or absolute" },
-          content: { type: "string", description: "Full file content" },
+          path: { type: "string", minLength: 1, description: "Path to the file to write to" },
+          content: { type: "string", description: "Content to write to the file" },
         },
         required: ["path", "content"],
       },
       async execute(args, { cwd }) {
         const file = resolveSafe(args.path, cwd)
+        const existed = fs.existsSync(file)
         fs.mkdirSync(path.dirname(file), { recursive: true })
         fs.writeFileSync(file, args.content, "utf8")
-        return `Wrote ${args.content.length} characters to ${args.path}`
+        return `${existed ? "Wrote" : "Created"} file successfully: ${file}`
       },
     },
     {
       name: "edit",
       description:
-        "Edit a file by replacing an exact string match. The oldString must appear exactly once unless replaceAll is true.",
+        "Edit the contents of a file by finding and replacing exact text. When editing text from Read output, preserve the exact indentation (tabs or spaces) and omit the line-number prefix, such as `1: `. Never include the prefix in oldString or newString. Write line breaks as \\n; the file's existing CRLF or LF line endings are matched and preserved. To change line endings themselves, make oldString and newString differ only in \\r; that edit applies to the exact bytes. If there is no exact match, the edit retries while ignoring typographic quote, dash, and space variants, then trailing whitespace on each line. The edit fails if oldString is not found. By default, oldString must identify a UNIQUE location. Multiple matches FAIL unless replaceAll is true. Add more surrounding context to disambiguate, or set replaceAll to true to replace every occurrence. Use replaceAll when the change should apply to every occurrence, such as renaming a variable.",
       permission: "ask",
       parameters: {
         type: "object",
         properties: {
-          path: { type: "string", minLength: 1, description: "File path" },
-          oldString: { type: "string", minLength: 1, description: "Exact text to replace" },
-          newString: { type: "string", description: "Replacement text" },
-          replaceAll: { type: "boolean", description: "Replace every occurrence" },
+          path: { type: "string", minLength: 1, description: "File to edit" },
+          oldString: { type: "string", minLength: 1, description: "Exact text to find and replace" },
+          newString: { type: "string", description: "Text to replace oldString with (must differ from oldString)" },
+          replaceAll: { type: "boolean", description: "Whether to replace every occurrence of oldString. When false, oldString must match exactly once. Defaults to false." },
         },
         required: ["path", "oldString", "newString"],
       },
       async execute(args, { cwd }) {
         const file = resolveSafe(args.path, cwd)
         if (!fs.existsSync(file)) throw new ToolError(`File not found: ${args.path}`)
+        if (!args.oldString) throw new ToolError("oldString must not be empty. Use write to create or overwrite a file.")
+        if (args.oldString === args.newString) throw new ToolError("No changes to apply: oldString and newString are identical.")
         const text = fs.readFileSync(file, "utf8")
-        if (!args.oldString) throw new ToolError("oldString must be non-empty")
-        const lineEnding = text.match(/\r?\n/)?.[0]
-        const oldString = text.includes(args.oldString) || !lineEnding
-          ? args.oldString
-          : args.oldString.replace(/\r?\n/g, lineEnding)
-        const newString = lineEnding ? args.newString.replace(/\r?\n/g, lineEnding) : args.newString
-        if (oldString === newString) throw new ToolError("oldString and newString must differ")
-        const parts = text.split(oldString)
-        const count = parts.length - 1
-        if (count === 0) throw new ToolError(`oldString not found in ${args.path}`)
-        if (count > 1 && !args.replaceAll) {
-          throw new ToolError(`oldString appears ${count} times in ${args.path}; add more context or set replaceAll`)
+        const endingsOnly = args.oldString.replaceAll("\r", "") === args.newString.replaceAll("\r", "")
+        const { matches, replace } = endingsOnly
+          ? { matches: findOccurrences(text, args.oldString), replace: () => args.newString }
+          : matchView(text, args.oldString, args.newString)
+        const count = matches.length
+        if (count === 0) {
+          const hint = missHint(text, args.oldString, args.newString)
+          throw new ToolError(`Could not find oldString in ${args.path}. It must match exactly, including whitespace and indentation.${hint ? `\n\n${hint}` : ""}`)
         }
-        const next = args.replaceAll ? parts.join(newString) : text.replace(oldString, () => newString)
+        if (count > 1 && !args.replaceAll) {
+          throw new ToolError(`Found ${count} matches for oldString, but expected exactly one. Add more surrounding context to make oldString unique, or set replaceAll to true to replace every occurrence.`)
+        }
+        const next = [
+          ...matches.flatMap((match, index) => [text.slice(matches[index - 1]?.end ?? 0, match.start), replace(match)]),
+          text.slice(matches.at(-1).end),
+        ].join("")
+        if (next === text) {
+          throw new ToolError(endingsOnly
+            ? `No changes to apply: ${args.path} already has those line endings.`
+            : `No changes to apply: the edit leaves ${args.path} unchanged. Line endings follow the file; to change them, write \\r explicitly in oldString or newString.`)
+        }
         fs.writeFileSync(file, next, "utf8")
-        return `Edited ${args.path} (${args.replaceAll ? count : 1} replacement${count > 1 && args.replaceAll ? "s" : ""})`
+        return `Edited ${file} (${count} replacement${count === 1 ? "" : "s"})`
       },
     },
     {
@@ -227,8 +249,7 @@ export function buildTools({ cwd, skills }) {
     },
     {
       name: "skill",
-      description:
-        "Load a specialized skill's instructions and resources into the current conversation when the task at hand matches its description. The skill ID must match an available skill or a skill explicitly referenced by the user.",
+      description: "Load a specialized skill's instructions and resources into the current conversation when the task at hand matches its description.\n\nThe skill ID must match an available skill or a skill explicitly referenced by the user.",
       permission: "allow",
       parameters: {
         type: "object",
@@ -240,9 +261,9 @@ export function buildTools({ cwd, skills }) {
       async execute(args) {
         // `name` is accepted as a legacy alias so calls learned from older history still resolve.
         const id = args.id ?? args.name
-        const skill = skillByName.get(id)
-        if (!skill) throw new ToolError(`Unable to load skill ${id}. Available: ${[...skillByName.keys()].join(", ") || "(none)"}`)
-        return truncate(`# ${skill.name}\n\n${skill.body}`)
+        const skill = skillByID.get(id) ?? skills.find((entry) => entry.name === id)
+        if (!skill) throw new ToolError(`Unable to load skill ${id}`)
+        return renderSkill(skill)
       },
     },
   ]
@@ -268,6 +289,8 @@ export function parseToolArguments(tool, call) {
   if (args === null || typeof args !== "object" || Array.isArray(args)) {
     throw new ToolError("Tool arguments must be a JSON object")
   }
+  // MCP servers validate their own schemas, which can use nested and composed JSON Schema types.
+  if (tool.mcp) return args
   if (tool.name === "skill" && !Object.hasOwn(args, "id") && Object.hasOwn(args, "name")) args.id = args.name
   if (call.name === "bash" && !Object.hasOwn(args, "workdir") && Object.hasOwn(args, "cwd")) args.workdir = args.cwd
   for (const key of tool.parameters?.required ?? []) {
@@ -292,6 +315,9 @@ function resolveSafe(p, cwd) {
   // Relative paths resolve against the session's working directory.
   return path.resolve(cwd ?? process.cwd(), p)
 }
+
+const searchTruncation = (shown) =>
+  `(Results are truncated: showing first ${shown} results. Consider using a more specific path or pattern.)`
 
 function readDirectory(directory, { path: requestedPath, offset = 1, limit = MAX_DIRECTORY_ENTRIES }) {
   if (!Number.isSafeInteger(offset) || offset < 0) throw new ToolError("Directory offset must be a non-negative integer")

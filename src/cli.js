@@ -14,6 +14,7 @@ import { randomBytes } from "node:crypto"
 
 import { Event } from "./bus.js"
 import { createApp } from "./app.js"
+import { skillID } from "./skills.js"
 
 const args = parseArgs(process.argv.slice(2))
 if (args.help) {
@@ -46,6 +47,14 @@ store.recoverInterrupted(sessionID)
 // Resume work left by a crash. Work parked by Ctrl+C stays queued.
 if (!inbox.isParked(sessionID) && inbox.pending(sessionID).length > 0) execution.wake(sessionID).catch(() => {})
 
+const cliCommands = new Set(["help", "status", "skills", "compact", "new", "quit", "exit", "q"])
+
+function slashSkill(text) {
+  const id = /^\/(\S+)/.exec(text.trim())?.[1]
+  if (!id || cliCommands.has(id)) return undefined
+  return skills.some((skill) => skillID(skill) === id) ? [{ id }] : undefined
+}
+
 // ---- rendering (event stream → terminal) ----
 let paused = false
 let buffer = []
@@ -61,7 +70,14 @@ const flush = () => {
 
 // In print mode, text deltas are withheld: the final answer is printed once at the end.
 // Tool activity still streams live so the loop is visible.
-if (!args.print) bus.subscribe(Event.TextPart, (e) => write(e.properties.delta))
+if (!args.print) {
+  bus.subscribe(Event.TextPart, (e) => write(e.properties.delta))
+  bus.subscribe(Event.UserMessage, ({ properties }) => {
+    for (const name of new Set(properties.skills?.map((skill) => skill.name))) {
+      write(`→ Skill "${name}"\n`)
+    }
+  })
+}
 bus.subscribe(Event.ToolCalled, (e) => {
   const p = e.properties
   write(`\n⚙ ${p.name} ${summarizeArgs(p.name, p.arguments)}\n`)
@@ -117,7 +133,7 @@ async function askPermission(question, { signal } = {}) {
 
 // ---- print mode: one turn, then exit ----
 if (args.print) {
-  await execution.prompt(sessionID, args.print)
+  await execution.prompt(sessionID, args.print, { skills: slashSkill(args.print) })
   const events = store.events(sessionID)
   const err = events.findLast((e) => e.type === "session.error")
   const projected = store.project(sessionID)
@@ -150,7 +166,8 @@ rl.on("line", async (line) => {
     if (!busy) process.stdout.write("> ")
     return
   }
-  if (text.startsWith("/")) {
+  const attachedSkills = slashSkill(text)
+  if (text.startsWith("/") && !attachedSkills) {
     await runCommand(text)
     if (!busy) process.stdout.write("> ")
     return
@@ -158,14 +175,14 @@ rl.on("line", async (line) => {
   if (busy) {
     // Mid-turn input is a steer: it lands in the inbox and is picked up at the next
     // step boundary (mirrors opencode's steering).
-    execution.prompt(sessionID, text, { delivery: "steer" }).catch(() => {})
+    execution.prompt(sessionID, text, { delivery: "steer", skills: attachedSkills }).catch(() => {})
     process.stdout.write("  (steered into the running turn)\n")
     return
   }
   busy = true
   process.stdout.write("\n")
   try {
-    await execution.prompt(sessionID, text)
+    await execution.prompt(sessionID, text, { skills: attachedSkills })
   } finally {
     busy = false
     process.stdout.write("\n> ")
@@ -196,6 +213,8 @@ async function runCommand(text) {
           "commands:",
           "  /status          session, model, steps, token usage",
           "  /skills          list discovered skills",
+          "  @<skill-id>      attach a skill to your prompt",
+          "  /<skill-id>      start a prompt with a skill attached",
           "  /compact         summarize the history now (frees context)",
           "  /new             start a new session",
           "  /quit            exit (also /exit, /q)",
@@ -212,7 +231,7 @@ async function runCommand(text) {
       break
     case "skills": {
       if (skills.length === 0) process.stdout.write("no skills found (.opencode/skill/*/SKILL.md)\n")
-      for (const s of skills) process.stdout.write(`  ${s.name} — ${s.description}\n    ${s.path}\n`)
+      for (const s of skills) process.stdout.write(`  @${skillID(s)} — ${s.description}\n    ${s.path}\n`)
       break
     }
     case "status": {

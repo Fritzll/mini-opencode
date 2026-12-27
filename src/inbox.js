@@ -54,13 +54,14 @@ export class SessionInbox {
     if (this.#dir) fs.appendFileSync(this.#file(sessionID), JSON.stringify(record) + "\n")
   }
 
-  enqueue(sessionID, text, { delivery = Delivery.Input } = {}) {
+  enqueue(sessionID, text, { delivery = Delivery.Input, skills } = {}) {
     const item = {
       id: randomBytes(8).toString("hex"),
       sessionID,
       type: "prompt",
       delivery,
       text,
+      ...(skills?.length ? { skills } : {}),
       createdAt: Date.now(),
       consumed: false,
     }

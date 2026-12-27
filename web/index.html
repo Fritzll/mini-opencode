@@ -14,6 +14,8 @@
   }
   :root {
     color-scheme: dark;
+    --chat-width: 720px;
+    --chat-gutter: 12px;
     /* OpenCode Desktop's dark theme and the composer border composited over its canvas. */
     --bg: #161616;
     --panel: #242424;
@@ -229,8 +231,9 @@
     border: 0;
   }
   * { box-sizing: border-box; }
-  html, body { height: 100%; margin: 0; }
+  html, body { height: 100%; margin: 0; overflow: clip; }
   body {
+    height: 100dvh;
     background: var(--bg); color: var(--text);
     font: 14px/1.5 Inter, "Segoe UI", sans-serif;
     display: flex; flex-direction: column;
@@ -240,7 +243,7 @@
     padding: 10px 16px; background: var(--bg); border-bottom: 1px solid var(--border);
   }
   .brand { font-weight: 700; letter-spacing: .3px; }
-  .actions { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+  .actions { margin-left: auto; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
   .dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
   .dot.idle { background: var(--ok); } .dot.running { background: var(--dim); animation: pulse 1s infinite; }
   @keyframes pulse { 50% { opacity: .35; } }
@@ -252,11 +255,61 @@
   button:hover { background: var(--raised); }
   button:focus-visible { outline: 1px solid var(--dim); outline-offset: 2px; }
   button.primary { background: var(--contrast); color: var(--bg); border-color: var(--contrast); }
+  #btn-mcp[data-connected="true"] { color: var(--ok); }
+  #mcp-dialog {
+    width: min(440px, calc(100% - 24px)); max-height: calc(100dvh - 24px); padding: 16px;
+    border: 1px solid var(--border); border-radius: 12px; background: var(--panel); color: var(--text);
+  }
+  #mcp-dialog::backdrop { background: rgb(0 0 0 / .55); }
+  .mcp-heading { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .mcp-heading h2 { margin: 0; font-size: 16px; }
+  #mcp-form { display: grid; gap: 10px; margin-top: 12px; }
+  #mcp-form[hidden] { display: none; }
+  #mcp-form label { display: grid; gap: 4px; font-size: 13px; }
+  #mcp-form input {
+    min-width: 0; padding: 8px; border: 1px solid var(--border); border-radius: 6px;
+    background: var(--bg); color: var(--text); font: inherit;
+  }
+  #mcp-form button { justify-self: start; }
+  #mcp-status { color: var(--dim); font-size: 13px; overflow-wrap: anywhere; }
+  #mcp-status:empty { display: none; }
+  #mcp-status[data-error="true"] { color: var(--err); }
+  #mcp-tools { max-height: 160px; overflow: auto; padding-left: 22px; overflow-wrap: anywhere; }
   /* The scroller and its content are separate boxes so the auto-scroll ResizeObserver can
      watch the content grow (create-auto-scroll.tsx observes both `scroll` and `content`). */
   .chat-wrap { flex: 1; position: relative; display: flex; min-height: 0; }
-  main { flex: 1; min-width: 0; overflow-y: auto; overflow-anchor: none; scrollbar-color: var(--raised) transparent; }
-  #chat-content { display: flex; flex-direction: column; gap: 10px; padding: 18px 16px 36px; }
+  /* Reserve matching gutters so native scrollbars never move the chat edges off the composer. */
+  #chat, footer, .skill-picker-wrap { padding-inline: var(--chat-gutter); scrollbar-gutter: stable both-edges; }
+  #chat {
+    flex: 1; min-width: 0; min-height: 0;
+    overflow: hidden auto; overscroll-behavior-y: contain;
+    overflow-anchor: none; scrollbar-color: var(--raised) transparent;
+  }
+  #chat-content, #pending-queue, #form, #stats, #skill-picker {
+    max-width: var(--chat-width); margin-inline: auto;
+  }
+  .skill-picker-wrap {
+    position: absolute; z-index: 1; inset-inline: 0; bottom: 4px;
+    overflow: hidden; pointer-events: none;
+  }
+  #skill-picker {
+    position: relative; max-height: min(220px, 30vh); overflow-y: auto; overscroll-behavior: contain;
+    margin-block: 0; padding: 4px; list-style: none; pointer-events: auto;
+    border: 1px solid var(--border); border-radius: 8px; background: var(--panel);
+  }
+  .skill-option {
+    display: flex; align-items: baseline; gap: 8px; padding: 5px 8px;
+    border-radius: 4px; cursor: pointer; font-size: 13px;
+  }
+  .skill-option[aria-selected="true"], .skill-option:hover { background: var(--raised); }
+  .skill-option-id { color: var(--accent); overflow-wrap: anywhere; }
+  .skill-option-description {
+    min-width: 0; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  #chat-content {
+    display: flex; flex-direction: column; gap: 10px;
+    padding-block: 18px 36px; overflow-wrap: anywhere;
+  }
   /* Shown while the view is paused (user scrolled up): resume following on click. */
   .jump-bottom {
     position: absolute; bottom: 14px; left: 50%; transform: translateX(-50%);
@@ -273,6 +326,10 @@
   }
   .msg.user { justify-content: flex-end; }
   .msg.user .bubble { background: var(--raised); }
+  .skill-mention {
+    padding-inline: 4px; border-radius: 5px;
+    background: color-mix(in srgb, var(--text) 7.5%, transparent);
+  }
   /* Assistant replies are a shared, transparent Markdown row across the transcript column
      (turn_text.rs): no bubble, no fill — the only rail in the transcript belongs to Thinking.
      User prompts keep their right-aligned bubble. */
@@ -382,9 +439,9 @@
     white-space: pre-wrap; word-break: break-word; font-size: 12px;
   }
   .perm-buttons { display: flex; gap: 8px; }
-  footer { flex-shrink: 0; padding: 0 12px 12px; }
+  footer { flex: none; padding-block: 4px 12px; overflow: hidden; }
   #pending-queue {
-    max-width: 720px; margin: 0 auto 6px; padding: 6px 12px;
+    margin-block: 0 6px; padding: 6px 12px;
     border: 1px solid var(--border); border-radius: 8px; background: var(--panel);
   }
   .pending-queue-heading { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
@@ -395,7 +452,7 @@
     overflow-y: auto; overflow-wrap: anywhere; font-size: 13px;
   }
   #form {
-    display: flex; flex-direction: column; width: 100%; max-width: 720px; margin-inline: auto;
+    display: flex; flex-direction: column;
     border: 1px solid var(--border); border-radius: 10px; background: var(--panel);
     box-shadow: 0 1px 3px rgba(0, 0, 0, .32), 0 4px 12px rgba(0, 0, 0, .2);
   }
@@ -433,7 +490,7 @@
   }
   #send[data-action="stop"] .send-glyph { display: block; width: 8px; height: 8px; border-radius: 2px; background: currentColor; }
   #stats {
-    max-width: 720px; margin: 6px auto 0; overflow-wrap: anywhere;
+    margin-block: 6px 0; overflow-wrap: anywhere;
     color: var(--faint); font: 11px/16px ui-monospace, Consolas, monospace;
   }
   #stats:empty { display: none; }
@@ -445,14 +502,39 @@
   <span class="brand">mini-opencode</span>
   <span class="actions">
     <span class="dot idle" id="dot"></span><span id="status-text">idle</span>
+    <button id="btn-mcp" type="button" aria-haspopup="dialog" aria-label="MCP server" disabled>MCP</button>
     <button id="btn-compact" title="Summarize the history now (frees context)">Compact</button>
     <button id="btn-new" title="Start a new session">New chat</button>
   </span>
 </header>
 
+<dialog id="mcp-dialog" aria-labelledby="mcp-title">
+  <div class="mcp-heading">
+    <h2 id="mcp-title">MCP server</h2>
+    <button id="mcp-close" type="button">Close</button>
+  </div>
+  <p id="mcp-status" role="status"></p>
+  <form id="mcp-form" autocomplete="off">
+    <label>Streamable HTTP URL
+      <input id="mcp-url" type="url" placeholder="https://example.com/mcp" required>
+    </label>
+    <label>Access token (optional)
+      <input id="mcp-token" type="password" autocomplete="off">
+    </label>
+    <button id="mcp-connect" type="submit" class="primary" disabled>Connect</button>
+  </form>
+  <section id="mcp-connected" hidden>
+    <ul id="mcp-tools" aria-label="Available MCP tools"></ul>
+    <button id="mcp-disconnect" type="button">Disconnect</button>
+  </section>
+</dialog>
+
 <div class="chat-wrap">
   <main id="chat"><div id="chat-content"></div></main>
   <button id="jump-bottom" class="jump-bottom" hidden aria-label="Scroll to bottom">↓</button>
+  <div class="skill-picker-wrap">
+    <ul id="skill-picker" role="listbox" aria-label="Skills" hidden></ul>
+  </div>
 </div>
 
 <footer>
@@ -464,7 +546,7 @@
     <ol id="pending-queue-prompts"></ol>
   </section>
   <form id="form">
-    <textarea id="input" rows="1" aria-label="Message" placeholder="Ask anything…"></textarea>
+    <textarea id="input" rows="1" aria-label="Message" aria-autocomplete="list" aria-controls="skill-picker" placeholder="Ask anything…"></textarea>
     <div class="composer-toolbar">
       <div class="composer-context">
         <span id="meta">Connecting…</span>
@@ -494,6 +576,7 @@ const statusEl = document.getElementById("status-text")
 const statsEl = document.getElementById("stats")
 const form = document.getElementById("form")
 const input = document.getElementById("input")
+const skillPicker = document.getElementById("skill-picker")
 const sendBtn = document.getElementById("send")
 const sendGlyph = sendBtn.querySelector(".send-glyph")
 const queueBtn = document.getElementById("queue")
@@ -503,11 +586,24 @@ const pendingQueuePrompts = document.getElementById("pending-queue-prompts")
 const resumeQueueBtn = document.getElementById("resume-queue")
 const compactBtn = document.getElementById("btn-compact")
 const newBtn = document.getElementById("btn-new")
+const mcpBtn = document.getElementById("btn-mcp")
+const mcpDialog = document.getElementById("mcp-dialog")
+const mcpForm = document.getElementById("mcp-form")
+const mcpUrl = document.getElementById("mcp-url")
+const mcpToken = document.getElementById("mcp-token")
+const mcpConnect = document.getElementById("mcp-connect")
+const mcpConnected = document.getElementById("mcp-connected")
+const mcpDisconnect = document.getElementById("mcp-disconnect")
+const mcpTools = document.getElementById("mcp-tools")
+const mcpStatus = document.getElementById("mcp-status")
 
 let sessionID = null
 let es = null
 let eventsReady = false
 let running = false
+let availableSkills = []
+let skillChoices = []
+let selectedSkill = 0
 let stopPending = false
 let turnAdmission = null
 let queueRevision = 0
@@ -516,10 +612,10 @@ const toolCards = new Map() // callID -> element
 const permissionCards = new Map() // request ID -> element
 
 // ---- helpers ----
-async function api(path, body) {
+async function api(path, body, method = body ? "POST" : "GET") {
   const res = await fetch(path, body
-    ? { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }
-    : {})
+    ? { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) }
+    : { method })
   const data = await res.json().catch(() => ({}))
   if (!res.ok) throw new Error(data.error ?? res.statusText)
   return data
@@ -798,9 +894,26 @@ function asSetWorking(working) {
 function addNotice(text, isError) {
   chat.appendChild(el("div", "notice" + (isError ? " error" : ""), text))
 }
-function addUserBubble(text, before = null) {
+function addUserBubble(text, before = null, skills = []) {
   const wrap = el("div", "msg user")
-  wrap.appendChild(el("div", "bubble", text))
+  const bubble = el("div", "bubble")
+  const mentions = skills.flatMap(({ mention }) => mention ? [mention] : []).sort((a, b) => a.start - b.start)
+  let offset = 0
+  for (const { start, end, text: mention } of mentions) {
+    if (!Number.isInteger(start) || !Number.isInteger(end) || start < offset || end <= start || end > text.length) continue
+    if (!mention?.startsWith("@") || text.slice(start, end) !== mention) continue
+    bubble.append(text.slice(offset, start), el("span", "skill-mention", mention))
+    offset = end
+  }
+  if (text) bubble.append(text.slice(offset))
+  else {
+    const ids = new Set(skills.map(({ id }) => id).filter(Boolean))
+    for (const [index, id] of Array.from(ids).entries()) {
+      if (index > 0) bubble.append(" ")
+      bubble.append(el("span", "skill-mention", `@${id}`))
+    }
+  }
+  wrap.appendChild(bubble)
   chat.insertBefore(wrap, before)
 }
 function assistantBubble() {
@@ -1823,7 +1936,7 @@ function onEvent(ev) {
     case "message.user":
       if (!running) setRunning(true)
       // Queued prompts enter the transcript when the runner promotes them.
-      addUserBubble(p.text, thinkingEl?.root.parentElement)
+      addUserBubble(p.text, thinkingEl?.root.parentElement, p.skills)
       break
     case "message.step.started":
       if (running) showThinking()
@@ -1948,7 +2061,8 @@ function renderComposer() {
   queueBtn.hidden = !running || !hasDraft
   queueBtn.disabled = !eventsReady || stopPending
   resumeQueueBtn.disabled = !eventsReady || running || stopPending
-  input.placeholder = running ? "Add follow-up…" : "Ask anything…"
+  const placeholder = running ? "Add follow-up…" : "Ask anything…"
+  input.placeholder = availableSkills.length ? `${placeholder} (@ for skills)` : placeholder
 }
 
 function setRunning(value) {
@@ -2019,7 +2133,7 @@ async function renderHistory() {
   const { messages } = await api(`/api/sessions/${sessionID}/messages`)
   for (const m of messages) {
     if (m.synthetic) continue // compaction summaries / continue prompts are context, not chat
-    if (m.role === "user") addUserBubble(m.content)
+    if (m.role === "user") addUserBubble(m.content, null, m.skills)
     else if (m.role === "assistant") {
       if (m.reasoning) addSettledThinking(m.reasoning) // folded "Thinking" section, as in history
       if (m.content) addUserBubbleLike("assistant", m.content)
@@ -2046,6 +2160,92 @@ function addUserBubbleLike(role, text) {
 }
 
 // ---- input ----
+// The server resolves a known @skill-id in submitted text, including one typed without the picker.
+function skillQuery() {
+  const end = input.selectionStart
+  if (end !== input.selectionEnd) return null
+  const match = /(?:^|\s)@([^\s@]*)$/u.exec(input.value.slice(0, end))
+  return match && { text: match[1], start: end - match[1].length - 1, end }
+}
+
+function hideSkillPicker() {
+  skillPicker.hidden = true
+  input.removeAttribute("aria-activedescendant")
+}
+
+function highlightSkill(index) {
+  selectedSkill = (index + skillChoices.length) % skillChoices.length
+  for (const [i, option] of Array.from(skillPicker.children).entries()) {
+    option.setAttribute("aria-selected", String(selectedSkill === i))
+  }
+  const option = skillPicker.children[selectedSkill]
+  input.setAttribute("aria-activedescendant", option.id)
+  // Scroll the list independently, without moving either the composer or transcript.
+  if (option.offsetTop < skillPicker.scrollTop) skillPicker.scrollTop = option.offsetTop
+  const overflow = option.offsetTop + option.offsetHeight - skillPicker.scrollTop - skillPicker.clientHeight
+  if (overflow > 0) skillPicker.scrollTop += overflow
+}
+
+function updateSkillPicker() {
+  const query = skillQuery()
+  if (!query || availableSkills.some(({ id }) => id === query.text)) return hideSkillPicker()
+  const search = query.text.toLowerCase()
+  skillChoices = availableSkills.filter(({ id }) => id.toLowerCase().includes(search))
+  if (!skillChoices.length) return hideSkillPicker()
+  skillPicker.replaceChildren(...skillChoices.map(({ id, description }, index) => {
+    const option = el("li", "skill-option")
+    option.id = `skill-option-${index}`
+    option.dataset.index = index
+    option.setAttribute("role", "option")
+    option.append(el("span", "skill-option-id", `@${id}`), el("span", "skill-option-description", description))
+    return option
+  }))
+  skillPicker.hidden = false
+  skillPicker.scrollTop = 0
+  highlightSkill(0)
+}
+
+function insertSkill(index) {
+  const query = skillQuery()
+  const skill = skillChoices[index]
+  if (!query || !skill) return hideSkillPicker()
+  const suffix = input.value.slice(query.end).match(/^[\p{L}\p{N}_-]*/u)[0]
+  const end = query.end + suffix.length
+  const separator = !input.value[end] || !/\s/u.test(input.value[end]) ? " " : ""
+  input.setRangeText(`@${skill.id}${separator}`, query.start, end, "end")
+  input.focus({ preventScroll: true })
+  hideSkillPicker()
+  resizeInput()
+  renderComposer()
+}
+
+function handleSkillKey(e) {
+  if (skillPicker.hidden || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return false
+  switch (e.key) {
+    case "ArrowUp": highlightSkill(selectedSkill - 1); break
+    case "ArrowDown": highlightSkill(selectedSkill + 1); break
+    case "Enter":
+    case "Tab":
+      if (!e.repeat) insertSkill(selectedSkill)
+      break
+    case "Escape": hideSkillPicker(); break
+    default: return false
+  }
+  e.preventDefault()
+  return true
+}
+
+skillPicker.addEventListener("mousedown", (e) => e.preventDefault())
+skillPicker.addEventListener("click", (e) => {
+  const option = e.target.closest(".skill-option")
+  if (option) insertSkill(Number(option.dataset.index))
+})
+input.addEventListener("click", updateSkillPicker)
+input.addEventListener("blur", hideSkillPicker)
+input.addEventListener("keyup", (e) => {
+  if (!e.isComposing && ["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) updateSkillPicker()
+})
+
 form.addEventListener("submit", async (e) => {
   e.preventDefault()
   const draft = input.value
@@ -2061,10 +2261,11 @@ form.addEventListener("submit", async (e) => {
   const queued = wasRunning && e.submitter === queueBtn
   const delivery = wasRunning && !queued ? "steer" : "input"
   input.value = ""
+  hideSkillPicker()
   resizeInput()
   if (wasRunning) renderComposer()
   else setRunning(true)
-  input.focus()
+  input.focus({ preventScroll: true })
   const request = api(`/api/sessions/${selectedSession}/prompt`, { text, delivery, deferIfParked: wasRunning })
   if (!wasRunning) turnAdmission = request
   try {
@@ -2086,6 +2287,7 @@ sendBtn.addEventListener("click", (e) => {
 })
 input.addEventListener("keydown", (e) => {
   if (e.isComposing || e.keyCode === 229) return
+  if (handleSkillKey(e)) return
   if (e.key !== "Enter" || e.shiftKey || e.altKey) return
   e.preventDefault()
   if (e.repeat || !input.value.trim() || !eventsReady || stopPending) return
@@ -2093,7 +2295,7 @@ input.addEventListener("keydown", (e) => {
   form.requestSubmit(queue ? queueBtn : sendBtn)
 })
 document.addEventListener("keydown", (e) => {
-  if (e.key !== "Escape" || !running || e.isComposing || e.keyCode === 229 || e.defaultPrevented) return
+  if (e.key !== "Escape" || mcpDialog.open || !running || e.isComposing || e.keyCode === 229 || e.defaultPrevented) return
   e.preventDefault()
   if (!e.repeat) void stopCurrentTurn()
 })
@@ -2101,10 +2303,12 @@ function resizeInput() {
   input.style.height = "auto"
   if (input.value) input.style.height = Math.min(input.scrollHeight, 160) + "px"
 }
-input.addEventListener("input", () => {
+input.addEventListener("input", (e) => {
   resizeInput()
   renderComposer()
+  if (!e.isComposing) updateSkillPicker()
 })
+input.addEventListener("compositionend", updateSkillPicker)
 async function stopCurrentTurn() {
   const selectedSession = sessionID
   if (!selectedSession || !running || stopPending) return
@@ -2140,6 +2344,82 @@ resumeQueueBtn.onclick = async () => {
 compactBtn.onclick = async () => {
   try { await api(`/api/sessions/${sessionID}/compact`, {}) } catch { /* ignore */ }
 }
+
+function mcpPath(id) {
+  return `/api/sessions/${encodeURIComponent(id)}/mcp`
+}
+
+function showMcp(connection, error = "") {
+  const connected = connection?.connected === true
+  mcpBtn.dataset.connected = String(connected)
+  mcpBtn.textContent = connected ? `MCP · ${connection.tools.length}` : "MCP"
+  mcpForm.hidden = Boolean(connection)
+  mcpConnected.hidden = !connection
+  mcpDisconnect.disabled = !connection
+  mcpTools.hidden = !connected || !connection.tools.length
+  mcpTools.replaceChildren(...(connection?.tools ?? []).map((name) => el("li", "", name)))
+  mcpStatus.dataset.error = String(Boolean(error))
+  mcpStatus.textContent = error || (connected
+    ? `${connection.name} · ${connection.tools.length} tool${connection.tools.length === 1 ? "" : "s"}`
+    : connection ? "Connecting…" : "")
+}
+
+async function refreshMcp() {
+  const selected = sessionID
+  mcpConnect.disabled = true
+  try {
+    const { connection } = await api(mcpPath(selected))
+    if (sessionID === selected) showMcp(connection)
+  } catch (error) {
+    if (sessionID === selected) showMcp(null, error.message)
+  } finally {
+    if (sessionID === selected) mcpConnect.disabled = false
+  }
+}
+
+mcpBtn.onclick = () => {
+  mcpDialog.showModal()
+  void refreshMcp()
+}
+document.getElementById("mcp-close").onclick = () => mcpDialog.close()
+mcpDialog.addEventListener("close", () => { mcpToken.value = "" })
+mcpForm.onsubmit = async (event) => {
+  event.preventDefault()
+  if (mcpConnect.disabled) return
+  const selected = sessionID
+  mcpConnect.disabled = true
+  mcpStatus.dataset.error = "false"
+  mcpStatus.textContent = "Connecting…"
+  const details = { url: mcpUrl.value, token: mcpToken.value }
+  mcpToken.value = ""
+  try {
+    const { connection } = await api(mcpPath(selected), details)
+    if (sessionID === selected) {
+      mcpForm.reset()
+      showMcp(connection)
+    }
+  } catch (error) {
+    if (sessionID === selected) showMcp(null, error.message)
+  } finally {
+    if (sessionID === selected) mcpConnect.disabled = false
+  }
+}
+
+mcpDisconnect.onclick = async () => {
+  const selected = sessionID
+  mcpDisconnect.disabled = true
+  try {
+    await api(mcpPath(selected), undefined, "DELETE")
+    if (sessionID === selected) showMcp(null)
+  } catch (error) {
+    if (sessionID === selected) {
+      mcpStatus.dataset.error = "true"
+      mcpStatus.textContent = error.message
+      mcpDisconnect.disabled = false
+    }
+  }
+}
+
 newBtn.onclick = async () => {
   try {
     const { sessionID: id } = await api("/api/session", {})
@@ -2147,6 +2427,8 @@ newBtn.onclick = async () => {
     eventsReady = false
     turnAdmission = null
     sessionID = id
+    showMcp(null)
+    mcpForm.reset()
     setRunning(false)
     renderQueue()
     history.replaceState(null, "", "?session=" + sessionID)
@@ -2163,6 +2445,8 @@ newBtn.onclick = async () => {
 ;(async function boot() {
   try {
     const config = await api("/api/config")
+    availableSkills = (config.skills ?? []).map(({ id, name, description }) => ({ id: id ?? name, description }))
+    renderComposer()
     const split = config.model.lastIndexOf("/")
     if (split < 0) metaEl.textContent = config.model
     else metaEl.replaceChildren(el("span", "model-prefix", `${config.model.slice(0, split)} / `), config.model.slice(split + 1))
@@ -2172,11 +2456,13 @@ newBtn.onclick = async () => {
     const params = new URLSearchParams(location.search)
     sessionID = params.get("session")
     if (!sessionID) sessionID = (await api("/api/session", {})).sessionID
+    mcpBtn.disabled = false
+    void refreshMcp()
     history.replaceState(null, "", "?session=" + sessionID)
     await renderHistory()
     asDispatch({ type: "scroll.bottom", force: true }) // the hook pins to the bottom on mount
     connectEvents()
-    input.focus()
+    input.focus({ preventScroll: true })
   } catch (err) {
     metaEl.textContent = "failed to start: " + err.message
     metaEl.title = metaEl.textContent

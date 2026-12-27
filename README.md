@@ -2,10 +2,10 @@
 
 A minimal AI chat agent that mirrors the **OpenCode** architecture
 (https://github.com/anomalyco/opencode), rebuilt from the cloned source as a
-dependency-free Node.js program. It talks to any OpenAI-compatible server —
+Node.js program. It talks to any OpenAI-compatible server —
 Ollama, LM Studio, vLLM, llama.cpp, OpenRouter…
 
-Zero dependencies. Node 20+ (built and tested on Node 24).
+Node 20+ (tested on Node 24). Run `npm ci` from a fresh checkout to install the MCP client.
 
 ## Quick start
 
@@ -63,6 +63,14 @@ not a lookalike:
 All constants (rates, clamps, drain time, table-hold pause) are taken verbatim
 from the Rust sources; `prefers-reduced-motion` disables the animations, as
 the originals do.
+
+### Connect an MCP server
+
+Click **MCP** in the browser header and enter your server's Streamable HTTP URL.
+Supply a bearer token if the endpoint requires one. Connected tools appear in the
+dialog and are available to the model in that chat. Mini asks for approval before
+calling an MCP tool. The connection and token live in server memory until you
+disconnect or restart Mini. Connect again in each chat where you want the tools.
 
 ### Terminal chat
 
@@ -143,7 +151,7 @@ permission / user abort stops the turn).
 ### System prompt, project instructions, and the wire format
 
 - **Baseline prompt** — `src/system-prompt.js` carries opencode's `system.txt`
-  verbatim, placeholder included, and performs the same tool-name-driven
+  verbatim in `src/system-prompt.txt`, placeholder included, and performs the same tool-name-driven
   `${OPENCODE_TOOL_GUIDANCE}` substitution (shell / write / edit guidance lines).
   An agent's configured `system` prompt overrides the baseline, as upstream does.
 - **Project instructions** — `src/instructions.js` discovers `AGENTS.md` (and
@@ -166,16 +174,19 @@ permission / user abort stops the turn).
   multiline data.
 - **Retries and compaction** — transient failures use abortable backoff with jitter
   and honor `Retry-After`. A failed stream can retry from committed history before
-  any tool starts. Compaction summarizes older history with a separate request,
+  any tool starts. Compaction uses OpenCode's summary and update prompts and
+  sends the saved summary in a conversation checkpoint. It summarizes older history with a separate request,
   keeps recent exchanges intact when they fit, and includes compaction usage in
   session totals. Context sizing uses a wire-size estimate.
 
 ### Skills
 
 Skills live in `.opencode/skill/<name>/SKILL.md` with YAML frontmatter
-(`name`, `description`) — the exact opencode layout. The system prompt lists
-name + description only; the model loads the full body on demand with the
-`skill` tool (progressive disclosure). Two example skills ship with the repo
+(`name`, `description`). Type `@git-basics` in a message to attach that skill. In
+the browser, type `@` to choose a skill. In the terminal, `/git-basics` also works
+at the start of a prompt. The skill instructions travel with your message in the
+same `<skill_content>` format the model receives from the `skill` tool.
+Two example skills ship with the repo
 (`git-basics`, `note-keeper`). Global skills are discovered from
 `~/.opencode/skill/` as well.
 
@@ -184,6 +195,7 @@ name + description only; the model loads the full body on demand with the
 ```powershell
 npm run e2e       # runner scenarios against a scripted mock OpenAI-compatible server
 npm run web-e2e   # full HTTP flow (server API + SSE + permission round-trip)
+npm run mcp-e2e   # MCP discovery, approval, and tool calls over Streamable HTTP
 npm run mock      # run the mock server standalone (port 8787)
 node test/demo.js # drives the REAL CLI through a live session (permission prompt included)
 ```
@@ -210,7 +222,7 @@ restart, and skill discovery.
 - Streaming Markdown grows in normal browser layout. A newly wrapped line gets its full height immediately, while word opacity still fades and bottom-follow tracks the new height.
 - The activity heading borrows OpenCode's mode priority and the separate `Explored` clause. Mini-opencode maps `ls` to OpenCode's `list` and renders the summary as one line of text.
 - **Instruction discovery**: no file-watch refresh (the runner re-reads at step boundaries instead); load failures are skipped like missing files (upstream tracks an `unavailable` sentinel that blocks prompt initialization); the "global config directory" is `~/.config/opencode`; outside a git repo the ancestor walk stops at the cwd; mid-stream instruction *diffs* (upstream's `renderUpdate` patches) are not sent — the full text is re-rendered each step.
-- **Tool coverage** — the registry includes `shell`, `read`, `write`, `edit`, `glob`, `grep`, `ls`, and `skill`. `glob` and `grep` use `rg` on PATH. `read` pages through directories and lists subdirectories first. `ls` provides a names-only listing.
+- **Tool coverage** — the registry includes `shell`, `read`, `write`, `edit`, `glob`, `grep`, `ls`, and `skill`. Shared descriptions follow OpenCode's wording for supported behavior. `shell` runs commands in the foreground. `glob` and `grep` use `rg` on PATH. `read` handles text files and directories and lists subdirectories first. `ls` provides a names-only listing.
 - **Provider scope** — model calls use the OpenAI-compatible Chat Completions protocol. Compaction uses the active model to summarize text history.
 - **Tool output** is truncated at 50 K characters inline; upstream shells spool full output to a file and return a bounded tail with the file path.
 - Reasoning replay defaults to **on** (`reasoning_content` on past assistant messages, matching the generic OpenAI-compatible path); set `replayReasoning: false` in `createApp` for servers that reject it.
