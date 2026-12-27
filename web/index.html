@@ -1,0 +1,2187 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>mini-opencode</title>
+<style>
+  @font-face {
+    font-family: Inter;
+    src: url("/fonts/InterVariable.woff2") format("woff2");
+    font-style: normal;
+    font-weight: 100 900;
+    font-display: swap;
+  }
+  :root {
+    color-scheme: dark;
+    /* OpenCode Desktop's dark theme and the composer border composited over its canvas. */
+    --bg: #161616;
+    --panel: #242424;
+    --raised: #2e2e2e;
+    --border: #2d2d2d;
+    --contrast: #dbdbdb;
+    --text: #fafafa;
+    --dim: #aeaeae;
+    --faint: #808080;
+    --accent: #a2bcff;
+    --ok: #6bd586;
+    --err: #f17471;
+    --warn-bg: #4b4025;
+    --warn-border: #ac8833;
+    --text-weak: var(--faint);
+    --text-strong: var(--text);
+  }
+
+  /* ---- opencode packages/ui: typography/text-shimmer/text-shimmer.css (verbatim) ----
+     The streaming effect: every character is one shimmer instance. The base layer shows the
+     weak colour; the shimmer layer hides it and shows the text again in the peak colour
+     through a soft mask window that crosses it, phase-shifted per character by
+     --text-shimmer-step, so a bright wave travels across the streaming text. */
+  [data-component="text-shimmer"] {
+    --text-shimmer-step: 45ms;
+    --text-shimmer-duration: 1200ms;
+    --text-shimmer-swap: 220ms;
+    --text-shimmer-index: 0;
+    --text-shimmer-spread: 5.2ch;
+    --text-shimmer-gutter: calc(var(--text-shimmer-spread) + 1ch);
+    --text-shimmer-base-color: var(--text-weak);
+    --text-shimmer-peak-color: var(--text-strong);
+
+    display: inline-flex;
+    align-items: baseline;
+    font: inherit;
+    letter-spacing: inherit;
+    line-height: inherit;
+  }
+
+  [data-component="text-shimmer"] [data-slot="text-shimmer-char"] {
+    display: inline-grid;
+    white-space: pre;
+    font: inherit;
+    letter-spacing: inherit;
+    line-height: inherit;
+  }
+
+  [data-component="text-shimmer"] [data-slot="text-shimmer-char-base"],
+  [data-component="text-shimmer"] [data-slot="text-shimmer-char-shimmer"] {
+    grid-area: 1 / 1;
+    white-space: pre;
+    transition: opacity var(--text-shimmer-swap) ease-out;
+    font: inherit;
+    letter-spacing: inherit;
+    line-height: inherit;
+  }
+
+  [data-component="text-shimmer"] [data-slot="text-shimmer-char-base"] {
+    color: inherit;
+    opacity: 1;
+  }
+
+  /* Clipped to its box, where the old background sweep painted, so the sweep's travel never adds overflow. */
+  [data-component="text-shimmer"] [data-slot="text-shimmer-char-shimmer"] {
+    position: relative;
+    overflow: clip;
+    color: var(--text-shimmer-base-color);
+    opacity: 0;
+  }
+
+  [data-component="text-shimmer"][data-active="true"] [data-slot="text-shimmer-char-shimmer"] {
+    opacity: 1;
+  }
+
+  [data-component="text-shimmer"][data-active="true"] [data-slot="text-shimmer-char-base"] {
+    opacity: 0;
+  }
+
+  /* The sweep is the text again in the peak colour, seen through a soft window that crosses it. The window and the text
+     inside it move in opposite directions by the same amount, so the text stays put while the window travels: both are
+     transforms, which the compositor runs, where an animated background position restyled and repainted the text on
+     every frame. The window's centre runs from one gutter before the text to one gutter past it. */
+  [data-component="text-shimmer"] [data-slot="text-shimmer-sweep"] {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: calc(-1 * var(--text-shimmer-spread));
+    right: calc(-1 * var(--text-shimmer-spread));
+    display: none;
+    pointer-events: none;
+    user-select: none;
+    mask-image: linear-gradient(
+      90deg,
+      transparent calc(50% - var(--text-shimmer-spread)),
+      #000 50%,
+      transparent calc(50% + var(--text-shimmer-spread))
+    );
+  }
+
+  [data-component="text-shimmer"] [data-slot="text-shimmer-sweep-text"] {
+    display: block;
+    margin-left: var(--text-shimmer-spread);
+    margin-right: var(--text-shimmer-spread);
+    white-space: pre;
+    color: var(--text-shimmer-peak-color);
+  }
+
+  [data-component="text-shimmer"]
+    [data-slot="text-shimmer-char-shimmer"][data-run="true"]
+    > [data-slot="text-shimmer-sweep"] {
+    display: block;
+  }
+
+  [data-component="text-shimmer"]
+    [data-slot="text-shimmer-char-shimmer"][data-run="true"]
+    :is([data-slot="text-shimmer-sweep"], [data-slot="text-shimmer-sweep-text"]) {
+    animation-duration: var(--text-shimmer-duration);
+    animation-iteration-count: infinite;
+    animation-timing-function: linear;
+    animation-fill-mode: both;
+    animation-delay: calc(var(--text-shimmer-step) * var(--text-shimmer-index) * -1);
+  }
+
+  [data-component="text-shimmer"]
+    [data-slot="text-shimmer-char-shimmer"][data-run="true"]
+    [data-slot="text-shimmer-sweep"] {
+    animation-name: text-shimmer-window;
+  }
+
+  [data-component="text-shimmer"]
+    [data-slot="text-shimmer-char-shimmer"][data-run="true"]
+    [data-slot="text-shimmer-sweep-text"] {
+    animation-name: text-shimmer-text;
+  }
+
+  /* The window is one spread wider than the text on each side, so its percentages carry the spread back out. */
+  @keyframes text-shimmer-window {
+    0% {
+      translate: calc(-50% + var(--text-shimmer-spread) - var(--text-shimmer-gutter)) 0;
+    }
+
+    100% {
+      translate: calc(50% - var(--text-shimmer-spread) + var(--text-shimmer-gutter)) 0;
+    }
+  }
+
+  @keyframes text-shimmer-text {
+    0% {
+      translate: calc(50% + var(--text-shimmer-gutter)) 0;
+    }
+
+    100% {
+      translate: calc(-50% - var(--text-shimmer-gutter)) 0;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    [data-component="text-shimmer"] [data-slot="text-shimmer-char-base"],
+    [data-component="text-shimmer"] [data-slot="text-shimmer-char-shimmer"] {
+      transition-duration: 0ms;
+    }
+  }
+
+  /* ---- word ink fade ----
+     line_reveal: every newly released word fades up to full opacity on its own clock
+     (experiments.rs `word_fade`, 0.18 s default), so all words revealed inside that window
+     are mid-ink at once — a wave of ink, not a one-word blink. The fade is JS-driven
+     (StreamingPart.applyInk): word runs carry their source offset in `data-s` (mdWords),
+     the DOM rebuilds only when the drip reveals another word, and each frame just ages the
+     ink of the spans inside the active tail — offsets survive the rebuild, text never has
+     to be re-matched against the markdown, and a CSS animation would restart every frame. */
+
+  /* thinking heading (packages/ui: thinking-heading uses TextShimmer text="Thinking") */
+  .thinking {
+    align-self: center;
+    font-size: 12px;
+    --text-shimmer-base-color: var(--dim);
+    --text-shimmer-peak-color: var(--text);
+  }
+
+  /* ---- Collapsible "Thinking" section: opencode shows a model's reasoning stream in one
+     (open while it streams, folded once the answer starts; settled history folds it).
+     opencode-ui style.rs:369 — the body is a plain row: no fill, no outer border, no rounding.
+     Its 1 px rail sits 2 px inside the row, starts at half the border's opacity and brightens
+     to full on hover; clicking the summary collapses the section. Text is inset 14 px from the
+     rail, 8 px below the summary, muted 13 px / 20 px at weight 440. Live and saved Thinking
+     share these classes, so both get the same treatment. */
+  .thinking-section { align-self: flex-start; max-width: 85%; }
+  .thinking-section summary {
+    cursor: pointer; display: flex; align-items: center; gap: 6px;
+    color: var(--dim); font-size: 12px; padding: 4px 2px; list-style: none;
+  }
+  .thinking-section summary::-webkit-details-marker { display: none; }
+  .thinking-section .chevron { font-size: 9px; transition: transform .15s ease; }
+  .thinking-section:not([open]) .chevron { transform: rotate(-90deg); }
+  .thinking-section .thinking-body {
+    margin: 8px 0 2px 2px; padding: 0 0 0 14px;
+    border-left: 1px solid color-mix(in srgb, var(--border) 50%, transparent);
+    font-size: 13px; line-height: 20px; font-weight: 440; color: var(--dim);
+  }
+  .thinking-section:hover .thinking-body { border-left-color: var(--border); }
+
+  .sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+    border: 0;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: var(--bg); color: var(--text);
+    font: 14px/1.5 Inter, "Segoe UI", sans-serif;
+    display: flex; flex-direction: column;
+  }
+  header {
+    display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+    padding: 10px 16px; background: var(--bg); border-bottom: 1px solid var(--border);
+  }
+  .brand { font-weight: 700; letter-spacing: .3px; }
+  .actions { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+  .dot.idle { background: var(--ok); } .dot.running { background: var(--dim); animation: pulse 1s infinite; }
+  @keyframes pulse { 50% { opacity: .35; } }
+  #status-text { color: var(--dim); font-size: 12px; margin-right: 6px; }
+  button {
+    background: var(--panel); color: var(--text); border: 1px solid var(--border);
+    border-radius: 6px; padding: 5px 12px; cursor: pointer; font: inherit; font-size: 13px;
+  }
+  button:hover { background: var(--raised); }
+  button:focus-visible { outline: 1px solid var(--dim); outline-offset: 2px; }
+  button.primary { background: var(--contrast); color: var(--bg); border-color: var(--contrast); }
+  /* The scroller and its content are separate boxes so the auto-scroll ResizeObserver can
+     watch the content grow (create-auto-scroll.tsx observes both `scroll` and `content`). */
+  .chat-wrap { flex: 1; position: relative; display: flex; min-height: 0; }
+  main { flex: 1; min-width: 0; overflow-y: auto; overflow-anchor: none; scrollbar-color: var(--raised) transparent; }
+  #chat-content { display: flex; flex-direction: column; gap: 10px; padding: 18px 16px 36px; }
+  /* Shown while the view is paused (user scrolled up): resume following on click. */
+  .jump-bottom {
+    position: absolute; bottom: 14px; left: 50%; transform: translateX(-50%);
+    width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center;
+    background: var(--panel); border: 1px solid var(--border); color: var(--text);
+    font-size: 16px; box-shadow: 0 4px 12px rgba(0, 0, 0, .4); cursor: pointer; padding: 0;
+  }
+  .jump-bottom[hidden] { display: none; }
+  .jump-bottom:hover { border-color: var(--dim); }
+  .msg { display: flex; }
+  .msg .bubble {
+    max-width: 78%; padding: 8px 12px; border-radius: 10px;
+    white-space: pre-wrap; word-break: break-word;
+  }
+  .msg.user { justify-content: flex-end; }
+  .msg.user .bubble { background: var(--raised); }
+  /* Assistant replies are a shared, transparent Markdown row across the transcript column
+     (turn_text.rs): no bubble, no fill — the only rail in the transcript belongs to Thinking.
+     User prompts keep their right-aligned bubble. */
+  .msg.assistant { display: block; }
+
+  /* ---- Markdown (zero-dependency GFM subset — see mdRender). Applied to assistant
+     bubbles and to the collapsible Thinking body via `.md-root`; block-flow HTML, so
+     pre-wrap is off there (user bubbles keep it). */
+  .md-root { white-space: normal; }
+  .md-root > :first-child { margin-top: 0; }
+  .md-root > :last-child { margin-bottom: 0; }
+  .md-root p { margin: 6px 0; }
+  .md-root h1, .md-root h2, .md-root h3,
+  .md-root h4, .md-root h5, .md-root h6 {
+    margin: 12px 0 6px; line-height: 1.3;
+  }
+  .md-root h1 { font-size: 1.35em; border-bottom: 1px solid var(--border); padding-bottom: 4px; }
+  .md-root h2 { font-size: 1.2em; }
+  .md-root h3 { font-size: 1.1em; }
+  .md-root ul, .md-root ol { margin: 6px 0; padding-left: 24px; }
+  .md-root li { margin: 2px 0; }
+  .md-root li::marker { color: var(--dim); }
+  .md-root blockquote {
+    margin: 6px 0; padding: 2px 12px; border-left: 3px solid var(--border); color: var(--dim);
+  }
+  .md-root blockquote p { margin: 4px 0; }
+  .md-root a { color: var(--accent); text-decoration: none; }
+  .md-root a:hover { text-decoration: underline; }
+  .md-root img { max-width: 100%; border-radius: 6px; }
+  .md-root hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
+  .md-root code {
+    background: var(--raised); padding: 1px 5px; border-radius: 4px;
+    font-family: ui-monospace, Consolas, monospace; font-size: 12.5px;
+  }
+  .md-root .code-block { position: relative; margin: 8px 0; }
+  .md-root .code-block pre {
+    margin: 0; padding: 10px 12px; background: var(--panel);
+    border: 1px solid var(--border); border-radius: 8px;
+    overflow-x: auto; white-space: pre; word-break: normal;
+  }
+  .md-root .code-block pre code { background: none; padding: 0; border-radius: 0; }
+  .md-root .code-lang {
+    position: absolute; top: 4px; right: 8px; font-size: 10px; letter-spacing: .5px;
+    text-transform: uppercase; color: var(--dim);
+    font-family: ui-monospace, Consolas, monospace; pointer-events: none;
+  }
+  .md-root table {
+    border-collapse: collapse; margin: 8px 0; font-size: 13px;
+    display: block; overflow-x: auto; max-width: 100%;
+  }
+  .md-root th, .md-root td {
+    border: 1px solid var(--border); padding: 4px 10px; text-align: left;
+  }
+  .md-root th { background: var(--panel); }
+  .notice { align-self: center; color: var(--dim); font-size: 12px; font-style: italic; }
+  .notice.error { color: var(--err); font-style: normal; }
+  details.tool {
+    align-self: flex-start; max-width: 85%; background: var(--panel);
+    border: 1px solid var(--border); border-radius: 8px; font-size: 13px;
+  }
+  details.tool summary {
+    cursor: pointer; padding: 6px 10px; list-style: none; display: flex; gap: 8px; align-items: baseline;
+    font-family: ui-monospace, Consolas, monospace;
+  }
+  details.tool summary::-webkit-details-marker { display: none; }
+  .tool-label { color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tool-state { margin-left: auto; }
+  .tool-state.ok { color: var(--ok); } .tool-state.err { color: var(--err); }
+  details.tool pre {
+    margin: 0; padding: 8px 10px; border-top: 1px solid var(--border);
+    max-height: 260px; overflow: auto; font-size: 12px; color: var(--dim);
+    white-space: pre-wrap; word-break: break-word;
+  }
+  /* Activity heading (activity/rules.rs + label.rs): a consecutive run of tool calls is named
+     by what the agent did. The disclosure arrow fades in under the pointer and stays while
+     open (chrome.rs finish_group_trigger); the verb is muted ink, the rest base ink. */
+  details.tool-group { align-self: flex-start; max-width: 85%; }
+  details.tool-group > summary {
+    cursor: pointer; padding: 5px 2px; list-style: none;
+    display: flex; gap: 6px; align-items: center; font-size: 13px;
+  }
+  details.tool-group > summary::-webkit-details-marker { display: none; }
+  .tool-group-arrow {
+    color: var(--dim); font-size: 10px; opacity: 0;
+    transition: transform 0.15s ease, opacity 0.15s ease;
+  }
+  details.tool-group > summary:hover .tool-group-arrow,
+  details.tool-group[open] > summary .tool-group-arrow { opacity: 1; }
+  details.tool-group[open] > summary .tool-group-arrow { transform: rotate(90deg); }
+  .act-verb { color: var(--dim); }
+  .act-rest { color: var(--text); }
+  .tool-group-body { display: flex; flex-direction: column; gap: 6px; padding: 2px 0 2px 16px; }
+  /* The label slides when a new call changes it (chrome.rs: animate_layout + roll::SLIDE). */
+  @keyframes act-slide { from { transform: translateY(3px); opacity: 0.4; } to { transform: none; opacity: 1; } }
+  .activity-label.bump { animation: act-slide 0.18s ease-out; }
+  @media (prefers-reduced-motion: reduce) {
+    .activity-label.bump { animation: none; }
+    .tool-group-arrow { transition: none; }
+  }
+  .permission {
+    align-self: stretch; background: var(--warn-bg); border: 1px solid var(--warn-border);
+    border-radius: 8px; padding: 10px 12px;
+  }
+  .perm-title { font-weight: 600; margin-bottom: 6px; }
+  .permission pre {
+    margin: 6px 0; padding: 8px; background: rgba(0,0,0,.3); border-radius: 6px;
+    white-space: pre-wrap; word-break: break-word; font-size: 12px;
+  }
+  .perm-buttons { display: flex; gap: 8px; }
+  footer { flex-shrink: 0; padding: 0 12px 12px; }
+  #pending-queue {
+    max-width: 720px; margin: 0 auto 6px; padding: 6px 12px;
+    border: 1px solid var(--border); border-radius: 8px; background: var(--panel);
+  }
+  .pending-queue-heading { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  #pending-queue-label { color: var(--dim); font-size: 12px; }
+  #resume-queue { flex-shrink: 0; padding: 3px 8px; }
+  #pending-queue-prompts {
+    max-height: min(120px, 18vh); margin: 4px 0 0; padding-left: 18px;
+    overflow-y: auto; overflow-wrap: anywhere; font-size: 13px;
+  }
+  #form {
+    display: flex; flex-direction: column; width: 100%; max-width: 720px; margin-inline: auto;
+    border: 1px solid var(--border); border-radius: 10px; background: var(--panel);
+    box-shadow: 0 1px 3px rgba(0, 0, 0, .32), 0 4px 12px rgba(0, 0, 0, .2);
+  }
+  #input {
+    display: block; width: 100%; min-height: 44px; max-height: min(160px, 38vh); resize: none;
+    background: transparent; color: var(--text); border: 0; padding: 16px 16px 8px;
+    font: inherit; line-height: 20px; scrollbar-color: var(--raised) transparent;
+  }
+  #input:focus { outline: none; }
+  #input::placeholder { color: var(--faint); opacity: 1; }
+  .composer-toolbar { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 8px 8px 8px 16px; }
+  .composer-context { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; font-size: 13px; line-height: 16px; }
+  #meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 530; }
+  .model-prefix { color: var(--faint); font-weight: 440; }
+  #composer-effort { flex-shrink: 0; color: var(--dim); text-transform: capitalize; }
+  .composer-actions { display: flex; flex-shrink: 0; align-items: center; gap: 6px; }
+  #queue { display: inline-flex; align-items: center; gap: 4px; padding: 4px 5px; background: transparent; border-color: transparent; color: var(--faint); }
+  #queue:hover { background: var(--raised); color: var(--text); }
+  #queue[hidden] { display: none; }
+  #queue kbd { padding: 0 3px; border-radius: 3px; background: var(--raised); font: 10px/1.5 Inter, "Segoe UI", sans-serif; }
+  #queue:disabled { opacity: .5; cursor: default; }
+  #send {
+    display: grid; place-items: center; width: 28px; height: 28px; padding: 0;
+    border: 0; border-radius: 6px; color: var(--bg); font-size: 16px; line-height: 1;
+    background: linear-gradient(#fff9, transparent), var(--contrast);
+    box-shadow: 0 1px 2px #0006, 0 0 0 .5px #fff6, 0 -.5px #fff4;
+  }
+  #send:hover:not(:disabled) { filter: brightness(.92); }
+  #send:active:not(:disabled) { filter: brightness(.6); }
+  #send:disabled {
+    background: linear-gradient(#ffffff3d, transparent), color-mix(in srgb, var(--contrast) 40%, var(--panel));
+    color: color-mix(in srgb, var(--bg) 40%, var(--panel));
+    box-shadow: 0 1px 2px #0003, 0 0 0 .5px #ffffff29, 0 -.5px #ffffff1f;
+    cursor: not-allowed;
+  }
+  #send[data-action="stop"] .send-glyph { display: block; width: 8px; height: 8px; border-radius: 2px; background: currentColor; }
+  #stats {
+    max-width: 720px; margin: 6px auto 0; overflow-wrap: anywhere;
+    color: var(--faint); font: 11px/16px ui-monospace, Consolas, monospace;
+  }
+  #stats:empty { display: none; }
+  #perm-hold { display: flex; flex-direction: column; gap: 10px; }
+</style>
+</head>
+<body>
+<header>
+  <span class="brand">mini-opencode</span>
+  <span class="actions">
+    <span class="dot idle" id="dot"></span><span id="status-text">idle</span>
+    <button id="btn-compact" title="Summarize the history now (frees context)">Compact</button>
+    <button id="btn-new" title="Start a new session">New chat</button>
+  </span>
+</header>
+
+<div class="chat-wrap">
+  <main id="chat"><div id="chat-content"></div></main>
+  <button id="jump-bottom" class="jump-bottom" hidden aria-label="Scroll to bottom">↓</button>
+</div>
+
+<footer>
+  <section id="pending-queue" aria-label="Queued prompts" hidden>
+    <div class="pending-queue-heading">
+      <span id="pending-queue-label" role="status"></span>
+      <button id="resume-queue" type="button" hidden>Resume queue</button>
+    </div>
+    <ol id="pending-queue-prompts"></ol>
+  </section>
+  <form id="form">
+    <textarea id="input" rows="1" aria-label="Message" placeholder="Ask anything…"></textarea>
+    <div class="composer-toolbar">
+      <div class="composer-context">
+        <span id="meta">Connecting…</span>
+        <span id="composer-effort" hidden title="Reasoning effort"></span>
+      </div>
+      <div class="composer-actions">
+        <button type="submit" id="queue" hidden aria-keyshortcuts="Control+Enter" title="Queue for a later turn (Ctrl+Enter)">
+          Queue <kbd aria-hidden="true">CTRL</kbd><kbd aria-hidden="true">↵</kbd>
+        </button>
+        <button type="submit" id="send" aria-label="Send" title="Send (Enter)" disabled>
+          <span class="send-glyph" aria-hidden="true">↑</span>
+        </button>
+      </div>
+    </div>
+  </form>
+  <div id="stats"></div>
+</footer>
+
+<script>
+const scroller = document.getElementById("chat") // the scrolling viewport
+const chat = document.getElementById("chat-content") // every message append lands here
+const jumpBtn = document.getElementById("jump-bottom")
+const metaEl = document.getElementById("meta")
+const effortEl = document.getElementById("composer-effort")
+const dotEl = document.getElementById("dot")
+const statusEl = document.getElementById("status-text")
+const statsEl = document.getElementById("stats")
+const form = document.getElementById("form")
+const input = document.getElementById("input")
+const sendBtn = document.getElementById("send")
+const sendGlyph = sendBtn.querySelector(".send-glyph")
+const queueBtn = document.getElementById("queue")
+const pendingQueue = document.getElementById("pending-queue")
+const pendingQueueLabel = document.getElementById("pending-queue-label")
+const pendingQueuePrompts = document.getElementById("pending-queue-prompts")
+const resumeQueueBtn = document.getElementById("resume-queue")
+const compactBtn = document.getElementById("btn-compact")
+const newBtn = document.getElementById("btn-new")
+
+let sessionID = null
+let es = null
+let eventsReady = false
+let running = false
+let stopPending = false
+let turnAdmission = null
+let queueRevision = 0
+
+const toolCards = new Map() // callID -> element
+const permissionCards = new Map() // request ID -> element
+
+// ---- helpers ----
+async function api(path, body) {
+  const res = await fetch(path, body
+    ? { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }
+    : {})
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data.error ?? res.statusText)
+  return data
+}
+function el(tag, cls, text) {
+  const e = document.createElement(tag)
+  if (cls) e.className = cls
+  if (text !== undefined) e.textContent = text
+  return e
+}
+// ---- Auto-scroll (adapted from packages/ui/src/hooks/auto-scroll-machine.ts and
+// create-auto-scroll.tsx): the view follows the bottom while it streams; scrolling up pauses
+// — and stays paused through the rest of the turn; scrolling back to the bottom or the jump
+// button resumes; work ending starts a 300 ms settle tail that still pins; overflow anchoring
+// flips to "auto" only while paused; nested [data-scrollable] regions (tool output, code
+// blocks) and text selection interact with the machine through pause events.
+
+const SETTLE_MS = 300 // auto-scroll-machine.ts: the settle tail after work ends
+const END_EPSILON = 0.5
+const BOTTOM_THRESHOLD = 10 // create-auto-scroll.tsx default bottomThreshold
+const FOLLOW_EASE_MS = 72
+// Keep a little padding visible even when scrolling is still catching up to a new line.
+const FOLLOW_SLACK = Number.parseFloat(getComputedStyle(chat).paddingBottom) - 4
+
+const AS_IDLE = Object.freeze({ status: "idle", detached: false, flight: undefined })
+const AS_FOLLOWING = Object.freeze({ status: "following", detached: false, flight: undefined })
+const AS_PAUSED_IDLE = Object.freeze({ status: "paused", working: false, detached: false })
+const AS_PAUSED_WORKING = Object.freeze({ status: "paused", working: true, detached: false })
+const AS_DISPOSED = Object.freeze({ status: "disposed" })
+
+function asAtBottom(event) {
+  return !event.overflow || event.maxScroll - event.scrollTop < event.threshold
+}
+function asUnpaused(status, attempt, detached, flight) {
+  if (status === "settling") return { status, attempt, detached, flight }
+  if (!detached && flight === undefined) return status === "idle" ? AS_IDLE : AS_FOLLOWING
+  return { status, detached, flight }
+}
+function asPatch(state, detached, flight) {
+  if (state.detached === detached && state.flight === flight) return state
+  return asUnpaused(state.status, state.status === "settling" ? state.attempt : 0, detached, flight)
+}
+function asPaused(working, detached) {
+  if (!detached) return working ? AS_PAUSED_WORKING : AS_PAUSED_IDLE
+  return { status: "paused", working, detached }
+}
+function asResumed(state, detached) {
+  return asUnpaused(state.working ? "following" : "idle", 0, detached, undefined)
+}
+function asPauseTransition(state) {
+  const effects = [{ type: "notify.interacted" }]
+  if (state.status === "settling") effects.unshift({ type: "settle.stop" })
+  return { state: asPaused(state.status === "following", false), effects }
+}
+function asFollowEffects(state) {
+  if (state.status === "settling") return [{ type: "settle.stop" }, { type: "pin.bottom" }]
+  return state.detached ? [] : [{ type: "pin.bottom" }]
+}
+
+function asTransition(state, event) {
+  if (state.status === "disposed") return { state, effects: [] }
+  if (event.type === "disposed")
+    return { state: AS_DISPOSED, effects: state.status === "settling" ? [{ type: "settle.stop" }] : [] }
+  if (state.status === "paused") return asTransitionPaused(state, event)
+  return asTransitionUnpaused(state, event)
+}
+
+function asTransitionPaused(state, event) {
+  switch (event.type) {
+    case "working.changed":
+      return { state: event.working === state.working ? state : asPaused(event.working, state.detached), effects: [] }
+    case "scroller.changed":
+      return { state: asPaused(state.working, false), effects: [] }
+    case "scroller.detached":
+      return { state: state.detached ? state : asPaused(state.working, true), effects: [] }
+    case "scroller.reattached":
+      if (!state.detached) return { state, effects: [] }
+      return { state: event.overflow ? asPaused(state.working, false) : asResumed(state, false), effects: [] }
+    case "resize":
+    case "pause":
+      if (state.detached || event.overflow) return { state, effects: [] }
+      return { state: asResumed(state, false), effects: [] }
+    case "scroll":
+      if (state.detached || !asAtBottom(event)) return { state, effects: [] }
+      return { state: asResumed(state, false), effects: [] }
+    case "scroll.bottom":
+      if (!event.force) return { state, effects: [] }
+      return { state: asResumed(state, state.detached), effects: state.detached ? [] : [{ type: "pin.bottom" }] }
+    case "settle.elapsed":
+    case "flight.started":
+      return { state, effects: [] }
+  }
+}
+
+function asTransitionUnpaused(state, event) {
+  const smooth = state.status === "following" || state.status === "settling"
+  switch (event.type) {
+    case "working.changed": {
+      if (event.working && state.status === "following") return { state, effects: [] }
+      if (event.working) return { state: asUnpaused("following", 0, state.detached, state.flight), effects: asFollowEffects(state) }
+      if (state.status !== "following") return { state, effects: [] }
+      return {
+        state: asUnpaused("settling", event.attempt, state.detached, state.flight),
+        effects: [{ type: "settle.start", attempt: event.attempt }],
+      }
+    }
+    case "settle.elapsed":
+      if (state.status !== "settling" || state.attempt !== event.attempt) return { state, effects: [] }
+      return { state: asUnpaused("idle", 0, state.detached, state.flight), effects: [] }
+    case "scroller.changed":
+      return { state: asPatch(state, false, undefined), effects: event.overflow ? [{ type: "pin.bottom" }] : [] }
+    case "scroller.detached":
+      return { state: asPatch(state, true, undefined), effects: [] }
+    case "scroller.reattached":
+      if (!state.detached) return { state, effects: [] }
+      return { state: asPatch(state, false, state.flight), effects: event.overflow ? [{ type: "pin.bottom" }] : [] }
+    case "resize":
+      if (state.detached || !event.overflow) return { state, effects: [] }
+      return { state, effects: [{ type: "pin.bottom", smooth }] }
+    case "scroll": {
+      if (state.detached) return { state, effects: [] }
+      if (asAtBottom(event)) return { state: asPatch(state, false, undefined), effects: [] }
+      // Content grew between our write and its `scroll` event: catch up instead of reading it as the user.
+      if (state.flight !== undefined && Math.abs(event.scrollTop - state.flight) <= END_EPSILON)
+        return { state: asPatch(state, false, undefined), effects: [{ type: "pin.bottom", smooth }] }
+      return asPauseTransition(state)
+    }
+    case "pause":
+      if (state.detached || !event.overflow) return { state, effects: [] }
+      return asPauseTransition(state)
+    case "scroll.bottom":
+      return { state, effects: state.detached ? [] : [{ type: "pin.bottom" }] }
+    case "flight.started":
+      if (state.detached) return { state, effects: [] }
+      return { state: asPatch(state, false, event.top), effects: [] }
+  }
+}
+
+const asSelectUserScrolled = (state) => state.status === "paused"
+const asSelectPausesOnSelection = (state) => state.status === "following" || state.status === "settling"
+const asSelectOverflowAnchor = (state) => (state.status === "paused" ? "auto" : "none") // dynamic mode
+
+let asState = AS_IDLE // createAutoScrollState(working = false)
+let asAttempts = 0
+let asSettleTimer = undefined
+let asScrollFrame = null
+// Scroll, resize and pin run every frame while content streams; reuse their events.
+const asResizeEvent = { type: "resize", overflow: false }
+const asScrollEvent = { type: "scroll", overflow: false, scrollTop: 0, maxScroll: 0, threshold: 0 }
+const asPauseEvent = { type: "pause", overflow: false }
+const asFlightEvent = { type: "flight.started", top: 0 }
+
+function asDispatch(event) {
+  const result = asTransition(asState, event)
+  asState = result.state
+  if (asState.status === "paused" || asState.status === "disposed" || asState.detached) asCancelScroll()
+  for (const effect of result.effects) asRun(effect)
+  scroller.style.overflowAnchor = asSelectOverflowAnchor(asState)
+  jumpBtn.hidden = !asSelectUserScrolled(asState)
+}
+
+function asRun(effect) {
+  if (effect.type === "pin.bottom") return asPin(effect.smooth)
+  if (effect.type === "notify.interacted") return // nothing extra for this UI to notify
+  clearTimeout(asSettleTimer)
+  if (effect.type === "settle.stop") return
+  const attempt = effect.attempt
+  asSettleTimer = setTimeout(() => asDispatch({ type: "settle.elapsed", attempt }), SETTLE_MS)
+}
+
+function asCancelScroll() {
+  if (asScrollFrame === null) return
+  cancelAnimationFrame(asScrollFrame)
+  asScrollFrame = null
+}
+
+function asWriteScroll(top) {
+  const before = scroller.scrollTop
+  if (Math.abs(top - before) <= END_EPSILON) return
+  scroller.scrollTop = top
+  const after = scroller.scrollTop
+  if (Math.abs(after - before) <= END_EPSILON) return // the browser queues `scroll` only when it moved
+  asFlightEvent.top = after
+  asDispatch(asFlightEvent)
+}
+
+function asPin(smooth = false) {
+  if (!smooth || REDUCED_MOTION) {
+    asCancelScroll()
+    asWriteScroll(scroller.scrollHeight - scroller.clientHeight)
+    return
+  }
+
+  // Scroll within the bottom padding so even the newest line is above the viewport edge.
+  // Large batches can exceed that space. Make enough room for the text before easing the rest.
+  const bottom = scroller.scrollHeight - scroller.clientHeight
+  if (bottom - scroller.scrollTop > FOLLOW_SLACK) asWriteScroll(bottom - FOLLOW_SLACK)
+  if (asScrollFrame !== null || bottom - scroller.scrollTop <= END_EPSILON) return
+
+  let lastFrame = performance.now()
+  const ease = (now) => {
+    asScrollFrame = null
+    const top = scroller.scrollTop
+    const remaining = scroller.scrollHeight - scroller.clientHeight - top
+    if (remaining <= END_EPSILON) return
+    const fraction = 1 - Math.exp(-(now - lastFrame) / FOLLOW_EASE_MS)
+    lastFrame = now
+    asWriteScroll(top + Math.min(remaining, Math.max(1, remaining * fraction)))
+    if (scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop > END_EPSILON) {
+      asScrollFrame = requestAnimationFrame(ease)
+    }
+  }
+  asScrollFrame = requestAnimationFrame(ease)
+}
+
+const asCanScroll = (el) => el.scrollHeight - el.clientHeight > 1
+
+function asPauseNow() {
+  asPauseEvent.overflow = asCanScroll(scroller)
+  asDispatch(asPauseEvent)
+}
+
+// Session switch (New chat, boot): opencode remounts the session view, so the machine
+// starts over — a paused view (and its jump button) from one session must not carry into
+// the next, where "working.changed" in paused only re-enters paused.
+function asReset() {
+  clearTimeout(asSettleTimer)
+  asCancelScroll()
+  asState = AS_IDLE
+  asAttempts = 0
+  scroller.style.overflowAnchor = asSelectOverflowAnchor(asState)
+  jumpBtn.hidden = !asSelectUserScrolled(asState)
+}
+
+// ResizeObserver fires before paint, so growing content can start following smoothly
+// without hiding the line that triggered the resize.
+const asObserver = new ResizeObserver(() => {
+  asResizeEvent.overflow = asCanScroll(scroller)
+  asDispatch(asResizeEvent)
+})
+asObserver.observe(scroller)
+asObserver.observe(chat)
+
+scroller.addEventListener("scroll", () => {
+  asScrollEvent.maxScroll = scroller.scrollHeight - scroller.clientHeight
+  asScrollEvent.overflow = asCanScroll(scroller)
+  asScrollEvent.scrollTop = scroller.scrollTop
+  asScrollEvent.threshold = BOTTOM_THRESHOLD
+  asDispatch(asScrollEvent)
+}, { passive: true })
+
+scroller.addEventListener("wheel", (e) => {
+  if (e.deltaY >= 0) return
+  // If the user is scrolling within a nested scrollable region (tool output, code block,
+  // etc), don't treat it as leaving the "follow bottom" mode. Those opt in via
+  // `data-scrollable`.
+  const nested = e.target instanceof Element ? e.target.closest("[data-scrollable]") : null
+  if (nested && nested !== scroller) return
+  asPauseNow()
+}, { passive: true })
+
+// Selecting text pauses only while content still moves under the selection.
+document.addEventListener("selectionchange", () => {
+  if (!asSelectPausesOnSelection(asState)) return
+  const selection = window.getSelection()
+  if (!selection || selection.isCollapsed || selection.toString().length === 0) return
+  asPauseNow()
+})
+
+jumpBtn.onclick = () => asDispatch({ type: "scroll.bottom", force: true })
+
+function asSetWorking(working) {
+  if (!working) asAttempts += 1
+  asDispatch({ type: "working.changed", working, attempt: asAttempts })
+}
+function addNotice(text, isError) {
+  chat.appendChild(el("div", "notice" + (isError ? " error" : ""), text))
+}
+function addUserBubble(text, before = null) {
+  const wrap = el("div", "msg user")
+  wrap.appendChild(el("div", "bubble", text))
+  chat.insertBefore(wrap, before)
+}
+function assistantBubble() {
+  const wrap = el("div", "msg assistant")
+  const bubble = el("div", "md-root", "")
+  wrap.appendChild(bubble)
+  chat.appendChild(wrap)
+  return bubble
+}
+
+// ---- Collapsible "Thinking" section (opencode's reasoning display) ----
+// One per step: a <details> whose summary carries the shimmer "Thinking" label while the
+// reasoning streams, and whose body is a StreamingPart (same drip + markdown engine).
+// It opens while thinking runs and folds the moment the step's answer text starts.
+const reasoningSections = new Map() // stepID -> { details, shimmer, part }
+
+function addReasoningSection(stepID) {
+  const details = el("details", "thinking-section")
+  details.open = true
+  const summary = el("summary")
+  const label = el("span", "thinking-label")
+  const shimmer = new ShimmerText(true).mount(label)
+  shimmer.append("Thinking")
+  summary.append(label, el("span", "chevron", "▼"))
+  const body = el("div", "thinking-body md-root")
+  details.append(summary, body)
+  chat.appendChild(details)
+  const sec = { stepID, details, shimmer, part: new StreamingPart(body) }
+  reasoningSections.set(stepID, sec)
+  return sec
+}
+
+function addSettledThinking(text) {
+  const details = el("details", "thinking-section settled")
+  const summary = el("summary")
+  summary.append(el("span", "thinking-label", "Thinking"), el("span", "chevron", "▼"))
+  const body = el("div", "thinking-body md-root")
+  body.innerHTML = mdRender(text)
+  details.append(summary, body)
+  chat.appendChild(details)
+}
+
+// ---- TextShimmer: port of packages/ui/src/typography/text-shimmer ----
+// The state machine from machine.ts: `active` shows the shimmer layer and runs its
+// sweep. `fading` has already crossfaded back to the plain text and only keeps the
+// sweep running until the fade ends, so the layer never freezes mid-fade.
+// `inactive` runs nothing.
+const TEXT_SHIMMER_SWAP_MS = 220
+const REDUCED_MOTION = matchMedia("(prefers-reduced-motion: reduce)").matches
+
+function transitionShimmer(state, event) {
+  if (state.status === "disposed") return state
+  if (event.type === "disposed") return { status: "disposed" }
+  if (event.type === "settled") {
+    if (state.status !== "fading" || event.attempt !== state.attempt) return state
+    return { status: "inactive", attempts: state.attempt }
+  }
+  if (state.status === "inactive") {
+    if (!event.active) return state
+    return { status: "active", attempts: state.attempts }
+  }
+  if (state.status === "active") {
+    if (event.active) return state
+    if (event.reducedMotion) return { status: "inactive", attempts: state.attempts }
+    return { status: "fading", attempt: state.attempts + 1 }
+  }
+  if (event.active) return { status: "active", attempts: state.attempt }
+  if (event.reducedMotion) return { status: "inactive", attempts: state.attempt }
+  return state
+}
+
+class ShimmerText {
+  constructor(active = false) {
+    this.state = active ? { status: "active", attempts: 0 } : { status: "inactive", attempts: 0 }
+    this.timer = undefined
+    this.index = 0
+    this.text = ""
+    this.root = el("span")
+    this.root.setAttribute("aria-hidden", "true")
+    this.sr = el("span", "sr-only") // screen readers get the plain text, not per-char spans
+    this.root.appendChild(this.sr)
+    this.chars = []
+  }
+
+  mount(parent) {
+    parent.appendChild(this.root)
+    return this
+  }
+
+  append(delta) {
+    if (!delta) return
+    this.text += delta
+    this.sr.textContent = this.text
+    const active = this.state.status === "active"
+    const run = active || this.state.status === "fading"
+    for (const ch of delta) {
+      // One shimmer instance per character; --text-shimmer-index staggers its sweep
+      // by 45ms, so the bright wave travels across the text as it arrives.
+      const inst = el("span")
+      inst.dataset.component = "text-shimmer"
+      inst.dataset.active = active ? "true" : "false"
+      inst.style.setProperty("--text-shimmer-index", String(this.index))
+      const charWrap = el("span")
+      charWrap.dataset.slot = "text-shimmer-char"
+      const base = el("span", null, ch)
+      base.dataset.slot = "text-shimmer-char-base"
+      const shim = el("span")
+      shim.dataset.slot = "text-shimmer-char-shimmer"
+      shim.dataset.run = run ? "true" : "false"
+      shim.textContent = ch
+      const sweep = el("span")
+      sweep.dataset.slot = "text-shimmer-sweep"
+      const sweepText = el("span", null, ch)
+      sweepText.dataset.slot = "text-shimmer-sweep-text"
+      sweep.appendChild(sweepText)
+      shim.appendChild(sweep)
+      charWrap.append(base, shim)
+      inst.appendChild(charWrap)
+      this.root.appendChild(inst)
+      this.chars.push({ inst, shim })
+      this.index++
+    }
+  }
+
+  setActive(value) {
+    this.dispatch({ type: "sync", active: value, reducedMotion: REDUCED_MOTION })
+  }
+
+  dispatch(event) {
+    const previous = this.state
+    const next = transitionShimmer(previous, event)
+    if (next === previous) return
+    clearTimeout(this.timer)
+    this.timer = undefined
+    if (next.status === "disposed") return
+    this.state = next
+    this.apply()
+    if (next.status !== "fading") return
+    const attempt = next.attempt
+    this.timer = setTimeout(() => {
+      this.timer = undefined
+      this.dispatch({ type: "settled", attempt })
+    }, TEXT_SHIMMER_SWAP_MS)
+  }
+
+  apply() {
+    const active = this.state.status === "active"
+    const run = active || this.state.status === "fading"
+    for (const { inst, shim } of this.chars) {
+      inst.dataset.active = active ? "true" : "false"
+      shim.dataset.run = run ? "true" : "false"
+    }
+  }
+}
+
+let thinkingEl = null
+
+// ---- Causal Adaptive Drip ----
+// JS port of packages/desktop/crates/session-view/src/line_reveal (drip.rs + snap.rs).
+// Smooths 32–100 ms server delta batches into a steady word flow, strictly causal (never
+// shows beyond arrived bytes), Markdown-safe (never flashes unclosed `*`, backticks,
+// `[label](url`, dangling block markers or incomplete table rows), strictly monotonic,
+// and drains over 90 ms when a part ends. The display cursor snaps to whole words, so
+// words appear one at a time with an ink fade; the first word of a stream is seeded
+// immediately (initial_stream_seed) so the bubble never opens empty.
+
+const DRIP_DRAIN = 0.09 // drip.rs: how long a part's remaining buffer drains once it ends
+const MAX_STREAM_DT = 0.14 // per-step integration clamp during streaming
+const TABLE_HOLD_MAX = 0.18 // quiet pause after which a held partial table row releases
+const TABLE_LONG_ROW = 280 // byte length above which an unfinished table row releases
+
+const isAsciiSpace = (c) => c === " " || c === "\t" || c === "\n" || c === "\f" || c === "\r"
+const isWordSep = (c) =>
+  c === " " || c === "\n" || c === "\t" || c === "." || c === "," || c === "!" ||
+  c === "?" || c === ";" || c === ":" || c === ")" || c === "]"
+const isLowSurrogate = (c) => c !== undefined && c >= "\udc00" && c <= "\udfff"
+
+// snap.rs: snap n back to a clean word boundary and strip any dangling bare block marker
+// (`1. `, `- `, `### `, ``` ``` ```, `| ---`) or incomplete table row so a new block never
+// mounts half-empty. NOTE: a lone-number line (`1`) counts as a bare block prefix, so a
+// list of bare numbers holds back until a non-marker line releases it — snap.rs behavior.
+function isBareBlockPrefix(line) {
+  const stem = line.replace(/[.)]$/, "")
+  return (
+    line === "" ||
+    /^#+$/.test(line) || /^`+$/.test(line) || /^~+$/.test(line) ||
+    line === "-" || line === "*" || line === "+" || line === ">" ||
+    line === "|" || line === "---" || line === "***" || line === "___" ||
+    (stem !== "" && stem.length <= 4 && /^[0-9]+$/.test(stem)) ||
+    (line.startsWith("|") && /^[|:\- ]+$/.test(line)) ||
+    ((line.startsWith("```") || line.startsWith("~~~")) && !line.includes(" "))
+  )
+}
+
+function snapStreamSlice(text, n, allowPartialTable) {
+  n = Math.min(n, text.length)
+  while (n > 0 && isLowSurrogate(text[n])) n-- // never cut inside a surrogate pair
+  if (n < text.length && !isAsciiSpace(text[n])) {
+    let w = n
+    for (let i = 0; i < 16; i++) {
+      if (w === 0 || isWordSep(text[w - 1])) break
+      w -= 1
+    }
+    if (w > 0 && n - w < 16) n = w
+  }
+  // Hold back an incomplete trailing Markdown table row (`| ...` without its closing `\n`).
+  if (!allowPartialTable) {
+    const curLs = text.lastIndexOf("\n", n - 1) + 1
+    if (text.slice(curLs, n).trimStart().startsWith("|") && n - curLs < TABLE_LONG_ROW) {
+      n = Math.max(curLs - 1, 0)
+    }
+  }
+  for (;;) {
+    const trimmed = text.slice(0, n).replace(/[ \t]+$/, "")
+    if (trimmed === "") return 0
+    const ls = trimmed.lastIndexOf("\n") + 1
+    const last = trimmed.slice(ls).trim()
+    let dropLine = isBareBlockPrefix(last)
+    if (!dropLine && !allowPartialTable && last.startsWith("|") && last.length < TABLE_LONG_ROW) {
+      let firstRow = true
+      if (ls > 0) {
+        const before = trimmed.slice(0, ls - 1).replace(/[ \t]+$/, "")
+        firstRow = !before.slice(before.lastIndexOf("\n") + 1).trim().startsWith("|")
+      }
+      if (firstRow) dropLine = true
+    }
+    if (dropLine) {
+      if (ls === 0) return 0
+      n = Math.max(ls - 1, 0)
+      continue
+    }
+    break
+  }
+  return n
+}
+
+// snap.rs initial_stream_seed: the first displayable word of a fresh stream, so the bubble
+// never opens as a 0-byte empty box before glyphs appear.
+function initialStreamSeed(text) {
+  if (text === "") return 0
+  let i = 0
+  while (i < text.length && isAsciiSpace(text[i])) i++
+  while (i < text.length && "#-*+>0123456789.)".includes(text[i])) i++
+  while (i < text.length && (text[i] === " " || text[i] === "\t")) i++
+  const cap = Math.min(i + 18, text.length)
+  while (i < cap && !isAsciiSpace(text[i])) i++
+  return snapStreamSlice(text, i, false)
+}
+
+// drip.rs Drip: continuous leaky-bucket Adaptive Drip for one streaming text part.
+class Drip {
+  constructor(text) {
+    this.text = text
+    const len = text.length
+    this.shown = initialStreamSeed(text) // pre-seeded text lands its first word at once; for
+    // the empty streaming constructor the seed applies at the first nonempty append()
+    this.cursor = this.shown
+    this.rate = Math.min(Math.max(len / 0.08, 90), 420) // drip.rs init_rate
+    this.arrRate = this.rate
+    this.emaBatchDt = 0.065
+    this.lastLen = len
+    this.lastArrival = performance.now() / 1000
+    this.lastTick = this.lastArrival
+    this.ended = false
+    this.drain = null
+  }
+
+  append(delta, now) {
+    if (!delta) return
+    const fresh = this.text === ""
+    this.text += delta
+    const len = this.text.length
+    if (len > this.lastLen) {
+      const added = len - this.lastLen
+      const gap = Math.min(Math.max(now - this.lastArrival, 0.016), 0.35)
+      const inst = Math.min(Math.max(added / gap, 24), 2400)
+      const w = 1 - Math.exp(-gap / 0.28)
+      this.arrRate += (inst - this.arrRate) * w
+      this.emaBatchDt = this.emaBatchDt * 0.65 + gap * 0.35
+      this.lastArrival = now
+      this.lastLen = len
+    }
+    if (fresh && this.shown === 0) {
+      // snap.rs initial_stream_seed at first arrival: the first displayable word lands with
+      // the first nonempty delta, so the bubble never opens as a 0-byte empty box.
+      const seed = initialStreamSeed(this.text)
+      if (seed > this.shown) {
+        this.shown = seed
+        this.cursor = Math.max(this.cursor, seed)
+      }
+    }
+    this.ended = false // a trailing delta after finish resumes streaming
+    this.drain = null
+  }
+
+  /** Authoritative resync (e.g. deltas missed across a reload): paint the whole snapshot settled. */
+  settle(text) {
+    this.text = text
+    this.shown = this.cursor = this.lastLen = text.length
+    this.drain = null
+    this.ended = true
+  }
+
+  finish() {
+    this.ended = true
+  }
+
+  get active() {
+    return this.shown < this.text.length
+  }
+
+  /** One frame of the drip. Returns true when the revealed text changed. */
+  step(now) {
+    const len = this.text.length
+    if (this.shown >= len) {
+      this.drain = null
+      return false
+    }
+    const dt = Math.min(Math.max(now - this.lastTick, 0), MAX_STREAM_DT)
+    this.lastTick = now
+    let target
+    if (this.ended) {
+      // Turn ended with buffered bytes: drain linearly over DRIP_DRAIN.
+      if (!this.drain) this.drain = { startedAt: now, from: this.shown }
+      const done = Math.min(Math.max((now - this.drain.startedAt) / DRIP_DRAIN, 0), 1)
+      this.cursor = Math.min(this.drain.from + (len - this.drain.from) * done, len)
+      if (done >= 1) {
+        // drip.rs:323 — final release: the drain is over, so commit the raw length and release
+        // the snap hold. A trailing bare marker (a lone `1` line, an open fence, a half-typed
+        // table row) no longer holds the drain open forever.
+        this.drain = null
+        if (this.shown !== len) {
+          this.shown = len
+          return true
+        }
+        return false
+      }
+      target = Math.floor(this.cursor)
+    } else {
+      // drip.rs:315-321 — the cursor integrates the smoothed rate every frame and the frame
+      // target is its floor. Advancing only while behind keeps `rate` from integrating a
+      // stale backlog once the cursor has caught up to the arrived bytes. (Dropping the
+      // write-back at all freezes `shown` near rate·dt and dumps the remainder through the
+      // 90 ms drain when the part ends.)
+      if (this.cursor < len) this.cursor = this.#advanceStreaming(now, dt, len)
+      target = Math.floor(this.cursor)
+    }
+    const quietRelease = target >= len && now - this.lastArrival >= TABLE_HOLD_MAX
+    const snapped = Math.max(snapStreamSlice(this.text, target, this.ended || quietRelease), this.shown)
+    if (snapped !== this.shown) {
+      this.shown = snapped
+      return true
+    }
+    return false
+  }
+
+  /** drip.rs advance_streaming: one leaky-bucket advance of `dt` seconds. The cursor chases the
+   *  arrival rate, accelerates with backlog (backlog - c_des) / tau, and eases toward its target
+   *  with a faster ramp up (0.065 s) than down (0.140 s). */
+  #advanceStreaming(now, dt, len) {
+    const quietThreshold = this.emaBatchDt * 1.25
+    const dtPost = Math.min(Math.max(now - this.lastArrival - quietThreshold, 0), Math.max(dt, 0))
+    if (dtPost > 0) this.arrRate = Math.max(this.arrRate * Math.exp(-dtPost / 0.45), 24)
+    const backlog = len - this.cursor
+    const tau = Math.min(Math.max(this.emaBatchDt * 1.45, 0.075), 0.260)
+    const cDes = this.arrRate * Math.min(Math.max(this.emaBatchDt * 0.65, 0.025), 0.140)
+    const vTarget =
+      backlog >= cDes
+        ? this.arrRate + (backlog - cDes) / tau
+        : Math.max(this.arrRate * (backlog / Math.max(cDes, 8)), backlog / tau, 18)
+    const smoothTau = vTarget > this.rate ? 0.065 : 0.140
+    const alpha = dt > 0 ? 1 - Math.exp(-dt / smoothTau) : 0
+    this.rate += (vTarget - this.rate) * alpha
+    return Math.min(this.cursor + this.rate * dt, len)
+  }
+}
+
+// ---- Markdown renderer (zero-dependency GFM subset) ----
+// opencode renders assistant text as Markdown; this is the subset that shows up in chat:
+// fenced code, headings, nested lists, blockquotes, tables, rules, paragraphs (single
+// newlines become <br>, chat-style), and inline code/bold/italic/strike/links/images.
+// Everything is escaped — model output is never trusted HTML. Unclosed constructs (an open
+// fence, a half-typed `**bold`) degrade to literal text until closed, which is what
+// streaming needs on top of the snap layer holding markers and bare blocks back.
+
+const MD_ESCAPE_MAP = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }
+const mdEscape = (s) => s.replace(/[&<>"]/g, (c) => MD_ESCAPE_MAP[c])
+
+const mdIsBlank = (l) => l === undefined || /^\s*$/.test(l)
+const mdFenceRe = /^ {0,3}(`{3,}|~{3,})(.*)$/
+const mdListRe = /^(\s*)([-*+]|\d{1,9}[.)])(\s+)(.*)$/
+const mdIsTableDelim = (l) => {
+  const t = l.trim()
+  return t.includes("|") && t.includes("-") && /^[\s|:-]+$/.test(t)
+}
+
+function mdSplitRow(l) {
+  let t = l.trim()
+  if (t.startsWith("|")) t = t.slice(1)
+  if (t.endsWith("|")) t = t.slice(0, -1)
+  return t.split("|").map((c) => c.trim())
+}
+
+// Does this line start a new block? (paragraphs and blockquote lazy continuations stop here)
+function mdBlockStart(line, next) {
+  return (
+    /^ {0,3}(#{1,6}\s|`{3,}|~{3,}|>)/.test(line) ||
+    mdListRe.test(line) ||
+    /^ {0,3}([-*_])(?:\s*\1){2,}\s*$/.test(line) ||
+    (line.includes("|") && mdIsTableDelim(next))
+  )
+}
+
+// Tracked-mode text emitter: each word run becomes a span carrying its source offset
+// (`data-s`) — the "markdown text run" the ink wave maps revealed words onto — and whitespace
+// passes through raw. Offsets are exact by construction: mdInline threads `base + i` through
+// every recursive call, so a rendered word always knows where it came from in the source.
+function mdWords(s, off) {
+  let out = ""
+  let i = 0
+  while (i < s.length) {
+    if (isAsciiSpace(s[i])) { out += s[i]; i++; continue }
+    let j = i
+    while (j < s.length && !isAsciiSpace(s[j])) j++
+    out += `<span data-s="${off + i}">${mdEscape(s.slice(i, j))}</span>`
+    i = j
+  }
+  return out
+}
+
+// Does src[j] begin an inline construct? The literal-run scanner in mdInline stops here, so
+// tracked mode wraps whole words instead of emitting one span per character.
+function mdTriggerAt(src, j) {
+  const c = src[j]
+  if (c === "`" || c === "\\") return true
+  if (c === "[" || (c === "!" && src[j + 1] === "[")) return true
+  if (src.startsWith("**", j) || src.startsWith("~~", j)) return true
+  const wb = j > 0 && /[A-Za-z0-9_]/.test(src[j - 1]) // `_`/`__` don't fire intra-word
+  return !wb && (c === "*" || c === "_")
+}
+
+// Inline render. `base` is the source offset of src[0]; `track` marks the streaming path, in
+// which word runs carry their source offset (see mdWords). Unclosed constructs (an unclosed
+// backtick run, a half-typed `**bold`) degrade to literal text until closed — which is what
+// streaming needs on top of the snap layer holding markers back.
+function mdInline(src, base = 0, track = false) {
+  let out = ""
+  let i = 0
+  const text = (s, off) => { out += track ? mdWords(s, base + off) : mdEscape(s) }
+  while (i < src.length) {
+    const rest = src.slice(i)
+    let m
+    if ((m = rest.match(/^(`+)/))) {
+      // Code span: closed by a run of exactly the same length (CommonMark); unclosed → literal.
+      const close = rest.match(new RegExp("^" + m[0] + "([\\s\\S]*?)" + m[0] + "(?!`)"))
+      if (close) {
+        out += "<code>" + (track ? mdWords(close[1], base + i + m[0].length) : mdEscape(close[1])) + "</code>"
+        i += close[0].length
+        continue
+      }
+      text(m[0], i)
+      i += m[0].length
+      continue
+    }
+    if (rest.startsWith("\\")) {
+      const nx = rest[1]
+      if (nx && /[\\`*_{}[\]()#+\-.!>~|"'<>/$]/.test(nx)) { text(nx, i + 1); i += 2 }
+      else { text("\\", i); i += 1 }
+      continue
+    }
+    if ((m = rest.match(/^!\[([^\]]*)\]\(\s*([^)\s]+)[^)]*\)/))) {
+      const url = m[2]
+      out += /^(https?:|\/)/i.test(url)
+        ? `<img src="${mdEscape(url)}" alt="${mdEscape(m[1])}" loading="lazy">`
+        : mdEscape(m[1])
+      i += m[0].length
+      continue
+    }
+    if ((m = rest.match(/^\[([^\]]*)\]\(\s*([^)\s]+)[^)]*\)/))) {
+      const url = m[2]
+      const safe = /^(https?:|mailto:|#|\/|\.\/|\.\.\/)/i.test(url)
+      const ext = /^https?:/i.test(url) ? ' target="_blank" rel="noopener noreferrer"' : ""
+      const label = mdInline(m[1], base + i + 1, track) // the label starts right after `[`
+      out += safe ? `<a href="${mdEscape(url)}"${ext}>${label}</a>` : label
+      i += m[0].length
+      continue
+    }
+    const wordBefore = i > 0 && /[A-Za-z0-9_]/.test(src[i - 1]) // `_`/`__` don't fire intra-word
+    if ((m = rest.match(/^\*\*([\s\S]+?)\*\*/)) ||
+        (!wordBefore && (m = rest.match(/^__([\s\S]+?)__/)))) {
+      out += "<strong>" + mdInline(m[1], base + i + 2, track) + "</strong>"
+      i += m[0].length
+      continue
+    }
+    if (!wordBefore && (m = rest.match(/^\*([^\s*][\s\S]*?)\*/))) {
+      out += "<em>" + mdInline(m[1], base + i + 1, track) + "</em>"
+      i += m[0].length
+      continue
+    }
+    if (!wordBefore && (m = rest.match(/^_([^\s_][\s\S]*?)_/))) {
+      out += "<em>" + mdInline(m[1], base + i + 1, track) + "</em>"
+      i += m[0].length
+      continue
+    }
+    if ((m = rest.match(/^~~([\s\S]+?)~~/))) {
+      out += "<s>" + mdInline(m[1], base + i + 2, track) + "</s>"
+      i += m[0].length
+      continue
+    }
+    // Literal run: consume through to the next inline construct.
+    let j = i + 1
+    while (j < src.length && !mdTriggerAt(src, j)) j++
+    text(src.slice(i, j), i)
+    i = j
+  }
+  return out
+}
+
+function mdBuildList(items, track = false) {
+  let html = ""
+  const stack = [] // open list close-tags, innermost last
+  for (const it of items) {
+    while (stack.length && it.indent < stack[stack.length - 1].indent) html += stack.pop().tag
+    if (!stack.length || it.indent > stack[stack.length - 1].indent) {
+      const tag = it.ordered ? "ol" : "ul"
+      html += `<${tag}>`
+      stack.push({ tag: `</${tag}>`, indent: it.indent })
+    }
+    html += `<li>${mdInline(it.text, it.at, track)}` +
+      it.cont.map((c) => "<br>" + mdInline(c.text, c.at, track)).join("") + "</li>"
+  }
+  while (stack.length) html += stack.pop().tag
+  return html
+}
+
+function mdCodeBlock(code, lang, base = 0, track = false) {
+  const label = lang ? `<span class="code-lang">${mdEscape(lang)}</span>` : ""
+  let body
+  if (!track) body = mdEscape(code)
+  else {
+    // Tracked code: one offset per line, words carry it (code is line-addressable).
+    const parts = []
+    let off = 0
+    for (const l of code.split("\n")) {
+      parts.push(mdWords(l, base + off))
+      off += l.length + 1
+    }
+    body = parts.join("\n")
+  }
+  return `<div class="code-block"${lang ? ` data-lang="${mdEscape(lang)}"` : ""}>${label}<pre data-scrollable><code>${body}</code></pre></div>`
+}
+
+// Markdown render. `base` is the source offset of src[0] and `track` marks the streaming
+// path, in which every word run carries its source offset (data-s). `lineAt` maps each line
+// to its offset; blockquote recursion passes `lineOffs` (per-line absolute offsets) so quoted
+// content stays exact too. Where a construct's capture cannot be located by offset arithmetic
+// (heading content, table cells) the nearest `indexOf` in the line is used — the ink fade only
+// ages words, so a few chars of drift are harmless.
+function mdRender(src, base = 0, track = false, lineOffs = null) {
+  const lines = src.split("\n")
+  const lineAt = [] // source offset of each line
+  {
+    let pos = 0
+    for (const l of lines) { lineAt.push(pos); pos += l.length + 1 }
+  }
+  // Absolute source offset of line k's first character.
+  const srcAt = (k) => lineOffs?.[k] ?? base + (lineAt[k] ?? 0)
+  const out = []
+  let i = 0
+  while (i < lines.length) {
+    const line = lines[i]
+    if (mdIsBlank(line)) { i++; continue }
+    // Fenced code block — unclosed (mid-stream) → the code runs to the end of the text.
+    const fence = line.match(mdFenceRe)
+    if (fence) {
+      const marker = fence[1][0]
+      const lang = fence[2].trim().split(/\s+/)[0] ?? ""
+      const buf = []
+      i++
+      const codeBase = srcAt(i)
+      while (i < lines.length) {
+        const cl = lines[i].match(/^ {0,3}(`{3,}|~{3,})\s*$/)
+        if (cl && cl[1][0] === marker && cl[1].length >= fence[1].length) { i++; break }
+        buf.push(lines[i])
+        i++
+      }
+      out.push(mdCodeBlock(buf.join("\n"), lang, codeBase, track))
+      continue
+    }
+    // ATX heading
+    const h = line.match(/^ {0,3}(#{1,6})\s+(.+?)\s*#*\s*$/)
+    if (h) {
+      const n = h[1].length
+      const at = line.indexOf(h[2])
+      out.push(`<h${n}>${mdInline(h[2], srcAt(i) + (at < 0 ? 0 : at), track)}</h${n}>`)
+      i++
+      continue
+    }
+    // Thematic break
+    if (/^ {0,3}([-*_])(?:\s*\1){2,}\s*$/.test(line)) { out.push("<hr>"); i++; continue }
+    // Blockquote (recursive: nested quotes are just blocks inside). Each stripped line keeps
+    // its own absolute offset, so quoted content — including nested quotes — stays exact.
+    if (/^ {0,3}>/.test(line)) {
+      const buf = []
+      const offs = []
+      while (i < lines.length && !mdIsBlank(lines[i]) &&
+        (/^ {0,3}>/.test(lines[i]) || !mdBlockStart(lines[i], lines[i + 1]))) {
+        const pm = lines[i].match(/^ {0,3}>\s?/)
+        buf.push(lines[i].slice(pm[0].length))
+        offs.push(srcAt(i) + pm[0].length)
+        i++
+      }
+      out.push(`<blockquote>${mdRender(buf.join("\n"), 0, track, offs)}</blockquote>`)
+      continue
+    }
+    // List (unordered / ordered, nested by indentation, loose lists allowed)
+    if (mdListRe.test(line)) {
+      const items = []
+      while (i < lines.length) {
+        const m = lines[i].match(mdListRe)
+        if (m) {
+          const at = lines[i].indexOf(m[4])
+          items.push({
+            indent: m[1].replace(/\t/g, "    ").length, ordered: /\d/.test(m[2]),
+            text: m[4], cont: [], at: srcAt(i) + (at < 0 ? 0 : at),
+          })
+          i++
+        } else if (!mdIsBlank(lines[i]) && /^\s{2,}\S/.test(lines[i]) && items.length) {
+          const t = lines[i].trim() // continuation of the last item
+          const at = lines[i].indexOf(t)
+          items[items.length - 1].cont.push({ text: t, at: srcAt(i) + (at < 0 ? 0 : at) })
+          i++
+        } else {
+          let j = i
+          while (j < lines.length && mdIsBlank(lines[j])) j++
+          if (j > i && j < lines.length && (mdListRe.test(lines[j]) || /^\s{2,}\S/.test(lines[j]))) { i = j; continue }
+          break
+        }
+      }
+      out.push(mdBuildList(items, track))
+      continue
+    }
+    // Table: header row + delimiter row, then rows until a blank or non-row line
+    if (line.includes("|") && i + 1 < lines.length && mdIsTableDelim(lines[i + 1])) {
+      const header = mdSplitRow(line)
+      const aligns = mdSplitRow(lines[i + 1]).map((c) =>
+        c.startsWith(":") && c.endsWith(":") ? "center" : c.endsWith(":") ? "right" : c.startsWith(":") ? "left" : "",
+      )
+      const rows = [{ cells: header, text: line, at: srcAt(i) }]
+      i += 2
+      while (i < lines.length && !mdIsBlank(lines[i]) && lines[i].includes("|")) {
+        rows.push({ cells: mdSplitRow(lines[i]), text: lines[i], at: srcAt(i) })
+        i++
+      }
+      const cell = (tag, body, k, row) => {
+        const off = body === "" ? 0 : row.text.indexOf(body)
+        return `<${tag}${aligns[k] ? ` style="text-align:${aligns[k]}"` : ""}>` +
+          `${mdInline(body, row.at + (off < 0 ? 0 : off), track)}</${tag}>`
+      }
+      let html = "<table><thead><tr>" + rows[0].cells.map((c, k) => cell("th", c, k, rows[0])).join("") + "</tr></thead><tbody>"
+      for (const r of rows.slice(1)) html += "<tr>" + rows[0].cells.map((_, k) => cell("td", r.cells[k] ?? "", k, r)).join("") + "</tr>"
+      out.push(html + "</tbody></table>")
+      continue
+    }
+    // Paragraph: consume until a blank line or the next block start; single newlines are <br>.
+    const buf = [line]
+    const paraLine = i
+    i++
+    while (i < lines.length && !mdIsBlank(lines[i]) && !mdBlockStart(lines[i], lines[i + 1])) {
+      buf.push(lines[i])
+      i++
+    }
+    out.push(`<p>${buf.map((l, k) => mdInline(l, srcAt(paraLine + k), track)).join("<br>")}</p>`)
+  }
+  return out.join("\n")
+}
+
+// One streaming assistant text part — the same path drives live Thinking and assistant prose:
+// revealed text is paced by a Drip, rendered as Markdown, and inked as a wave. The DOM is
+// rebuilt only when the drip actually reveals another word; every word run carries its source
+// offset (`data-s`, mdWords), so each frame just ages the ink of the spans inside the active
+// tail — words are tracked by source offset and release timestamp, never re-matched against
+// the rendered text. Markdown stays in normal flow so a new line has its full height on
+// its first frame and the bottom-follow observer can follow it immediately.
+const WORD_FADE_SECS = 0.18 // experiments.rs `word_fade` knob: default 0.18 s, user range 0–0.36 s
+
+class StreamingPart {
+  constructor(target) {
+    this.bubble = target
+    this.drip = new Drip("")
+    this.words = [] // [start, end, revealedAt] ascending — rune's per-word ink clock
+    this.inkScan = 0 // source chars already scanned for newly revealed words
+    this.spans = [] // rendered word runs: { s, e, el }, document order
+    this.renderedShown = -1 // source offset the DOM currently shows
+    this.done = false
+    activeParts.add(this)
+    ensureTicker()
+    this.render()
+  }
+
+  append(delta, now) {
+    this.drip.append(delta, now)
+    ensureTicker()
+  }
+
+  /** Resync with the authoritative full text (missed deltas): settle immediately, no ink. */
+  settle(text) {
+    this.drip.settle(text)
+    this.words = []
+    this.inkScan = this.drip.shown
+    this.complete()
+  }
+
+  /** The part is complete: the remaining buffer drains over 90 ms, then this settles it. */
+  finish() {
+    this.drip.finish()
+    ensureTicker()
+  }
+
+  complete() {
+    if (this.done) return
+    this.done = true
+    this.bubble.innerHTML = mdRender(this.drip.text) // final settle: clean DOM, no offsets, no ink
+    this.spans = []
+    this.words = []
+    activeParts.delete(this)
+  }
+
+  step(now) {
+    this.drip.step(now)
+    this.render(now)
+    // drip.rs Inking (244-254): the reveal caught up but words are still fading — let the
+    // last words finish inking before settling.
+    if (this.drip.ended && !this.drip.active && !this.inkPending(now)) this.complete()
+  }
+
+  inkPending(now) {
+    for (const w of this.words) if (now - w[2] < WORD_FADE_SECS) return true
+    return false
+  }
+
+  render(now = performance.now() / 1000) {
+    this.noteWords(now)
+    const shown = this.drip.shown
+    if (shown !== this.renderedShown) {
+      // Rebuild only when the drip revealed more (word granularity) — between releases a
+      // frame just ages the ink. The snap layer guarantees the slice is Markdown-safe.
+      this.renderedShown = shown
+      this.bubble.innerHTML = mdRender(this.drip.text.slice(0, shown), 0, true)
+      this.spans = Array.from(this.bubble.querySelectorAll("span[data-s]"), (node) => {
+        const s = +node.getAttribute("data-s")
+        return { s, e: s + node.textContent.length, el: node }
+      })
+    }
+    this.applyInk(now)
+  }
+
+  /** Rune's per-word ink clock: note when each word the drip has newly revealed first appears.
+   *  Words are whitespace-delimited in the source; the scan is incremental over revealed chars. */
+  noteWords(now) {
+    const text = this.drip.text
+    const shown = this.drip.shown
+    for (let i = this.inkScan; i < shown; i++) {
+      if (!isAsciiSpace(text[i]) && (i === 0 || isAsciiSpace(text[i - 1]))) {
+        let e = i
+        while (e < text.length && !isAsciiSpace(text[e])) e++
+        this.words.push([i, e, now])
+        i = e - 1
+      }
+    }
+    this.inkScan = shown
+    // Words older than two fade windows can never ink again.
+    while (this.words.length && now - this.words[0][2] >= WORD_FADE_SECS * 2) this.words.shift()
+  }
+
+  /** Age the ink of the active tail: a span's opacity is the freshest word overlapping it
+   *  (several words are mid-fade at once — a wave, not a one-word blink). Spans match words
+   *  by source offset, so markup that rewrites a word's text (`**bold**`, code spans, links)
+   *  can never drop the fade out the way matching rendered words against raw Markdown did. */
+  applyInk(now) {
+    if (REDUCED_MOTION || this.words.length === 0) return
+    const words = this.words
+    for (const { s, e, el } of this.spans) {
+      let o = 1
+      for (let k = 0; k < words.length; k++) {
+        const w = words[k]
+        if (w[1] <= s) continue
+        if (w[0] >= e) break
+        const age = (now - w[2]) / WORD_FADE_SECS
+        if (age < o) o = age
+      }
+      const v = o >= 1 ? "" : o.toFixed(3)
+      if (el.style.opacity !== v) el.style.opacity = v
+    }
+  }
+}
+
+// One rAF ticker steps every active part (the desktop polls per frame at 60/120 Hz).
+const activeParts = new Set()
+let rafId = null
+function ensureTicker() {
+  if (rafId == null && activeParts.size > 0) rafId = requestAnimationFrame(tickFrames)
+}
+function tickFrames(nowMs) {
+  rafId = null
+  const now = nowMs / 1000
+  for (const part of [...activeParts]) part.step(now)
+  if (activeParts.size > 0) ensureTicker()
+}
+
+// The current step's text part. Steps are sequential, so at most one streams at a time.
+// `openTextStep` stays set after a part finishes draining so the step's authoritative
+// `message.part.text.done` (which the runner publishes only after its tools settle — i.e.
+// after `tool.called`) can reconcile against the part we already rendered instead of
+// mounting a duplicate bubble.
+let currentPart = null
+let openTextStep = null
+function closeCurrentPart() {
+  // The step's text is final: drain it. The part stays referenced for text.done.
+  if (currentPart) currentPart.finish()
+}
+function resetCurrentPart() {
+  if (currentPart) currentPart.finish()
+  currentPart = null
+  openTextStep = null
+}
+function finishAllParts() {
+  resetCurrentPart()
+  for (const part of [...activeParts]) part.finish()
+}
+
+// The shimmer "Thinking" heading opencode shows while the model prepares its next part.
+function showThinking() {
+  if (thinkingEl) return
+  const wrap = el("div", "thinking")
+  thinkingEl = new ShimmerText(true).mount(wrap)
+  thinkingEl.append("Thinking")
+  chat.appendChild(wrap)
+}
+
+function hideThinking() {
+  if (!thinkingEl) return
+  const wrap = thinkingEl.root.parentElement
+  thinkingEl.setActive(false)
+  thinkingEl = null
+  setTimeout(() => wrap.remove(), 250)
+}
+function summarizeArgs(name, raw) {
+  try {
+    const a = JSON.parse(raw || "{}")
+    switch (name) {
+      case "shell": case "bash": return String(a.command ?? "") // bash: saved sessions from before the rename
+      case "read": case "write": case "edit": case "ls": return String(a.path ?? "")
+      case "skill": return String(a.id ?? a.name ?? "")
+      default: return raw ?? ""
+    }
+  } catch { return raw ?? "" }
+}
+// ---- activity heading (activity/rules.rs + activity/label.rs) ----
+// A consecutive run of tool calls is named by what the agent did: the most consequential mode
+// leads (PRIORITY: Edit > Run > Tool > Explore), the others follow after a dot ("Ran 1 command
+// · Explored 2 files"). Every count comes from the calls themselves.
+const CURRENT_TOOL_NAME = { bash: "shell", ls: "list", task: "subagent", apply_patch: "patch", multiedit: "patch" }
+const TOOL_MODE = {
+  read: "explore", list: "explore", glob: "explore", grep: "explore", webfetch: "explore",
+  websearch: "explore", skill: "explore", codemode_search: "explore",
+  edit: "edit", write: "edit", patch: "edit",
+  shell: "run", execute: "run",
+}
+const MODE_VERB = { edit: "Edited", run: "Ran", tool: "Used", explore: "Explored" }
+const MODE_PRIORITY = ["edit", "run", "tool", "explore"] // label.rs PRIORITY
+const plural = (n, one, other) => `${n} ${n === 1 ? one : other}`
+const fileBase = (p) => String(p).split(/[\\/]/).pop()
+
+function activityLabel(calls) {
+  const files = new Set(), reads = new Set(), used = new Set(), modes = new Set()
+  let searches = 0, webSearches = 0, pages = 0, skills = 0, runs = 0
+  for (const call of calls) {
+    const name = CURRENT_TOOL_NAME[call.name] ?? call.name
+    const mode = TOOL_MODE[name] ?? "tool" // rules.rs: an unknown tool is "Used <tool>"
+    modes.add(mode)
+    if (mode === "edit") { if (call.args?.path) files.add(call.args.path) }
+    else if (mode === "run") runs++
+    else if (mode === "tool") used.add(name)
+    if (name === "read") { if (call.args?.path) reads.add(call.args.path) }
+    else if (name === "glob" || name === "grep" || name === "list") searches++
+    else if (name === "websearch") webSearches++
+    else if (name === "webfetch") pages++
+    else if (name === "skill") skills++
+  }
+  const mode = MODE_PRIORITY.find((m) => modes.has(m))
+  if (!mode) return null
+  const exploration = [
+    [reads.size, plural(reads.size, "file", "files")],
+    [searches, plural(searches, "search", "searches")],
+    [webSearches, plural(webSearches, "web search", "web searches")],
+    [pages, plural(pages, "page", "pages")],
+    [skills, plural(skills, "skill", "skills")],
+  ].filter(([n]) => n > 0).map(([, text]) => text)
+  const commands = runs > 0 ? [plural(runs, "command", "commands")] : []
+  const usedList = [...used]
+  // Up to two edited files are named, more are counted (label.rs edit_clauses).
+  const editClauses = files.size > 2 ? [plural(files.size, "file", "files")] : [...files].map(fileBase)
+  const mainClauses = { edit: editClauses, run: commands, tool: usedList, explore: exploration }[mode]
+  const others = MODE_PRIORITY.filter((m) => m !== mode).flatMap((m) =>
+    m === "explore" ? (exploration.length ? [`${MODE_VERB.explore} ${exploration.join(", ")}`] : [])
+      : m === "edit" ? (files.size ? [plural(files.size, "edited file", "edited files")] : [])
+        : m === "run" ? commands : usedList)
+  // Activity::text(): the verb, what it touched, then the rest after a dot.
+  return { verb: MODE_VERB[mode], rest: [mainClauses.join(", "), others.length ? "· " + others.join(", ") : ""].filter(Boolean).join(" ") }
+}
+
+function toolGroup() {
+  // Consecutive calls share one heading. The placeholder can linger while a tool starts,
+  // and a permission card gates a call. Real reasoning, replies and notices split the run.
+  let node = chat.lastElementChild
+  while (node?.matches(".thinking, .permission")) node = node.previousElementSibling
+  if (node?.classList.contains("tool-group")) return node
+  const g = el("details", "tool-group")
+  const summary = el("summary")
+  summary.appendChild(el("span", "tool-group-arrow", "▶"))
+  const label = el("span", "activity-label")
+  summary.appendChild(label)
+  const body = el("div", "tool-group-body")
+  g.append(summary, body)
+  g.__label = label
+  g.__body = body
+  g.__calls = []
+  chat.appendChild(g)
+  return g
+}
+function refreshToolGroupLabel(g) {
+  const a = activityLabel(g.__calls)
+  g.__label.textContent = ""
+  if (!a) return
+  g.__label.append(el("span", "act-verb", a.verb), el("span", "act-rest", " " + a.rest))
+  if (!REDUCED_MOTION) {
+    g.__label.classList.remove("bump")
+    void g.__label.offsetWidth // restart the slide when the label changes
+    g.__label.classList.add("bump")
+  }
+}
+
+function addToolCard(callID, name, argsRaw, settled = false) {
+  const group = toolGroup()
+  let args = {}
+  try { args = JSON.parse(argsRaw || "{}") } catch { /* summarizeArgs falls back to the raw text */ }
+  group.__calls.push({ name, args })
+  refreshToolGroupLabel(group)
+  const card = el("details", "tool")
+  const summary = el("summary")
+  summary.append(el("span", "", "⚙"))
+  const nameWrap = el("span", "tool-label")
+  // A running tool's title carries the shimmer sweep (sweep.rs); settled history does not.
+  let nameShimmer = null
+  if (settled) {
+    nameWrap.append(name)
+  } else {
+    nameShimmer = new ShimmerText(true)
+    nameShimmer.mount(nameWrap)
+    nameShimmer.append(name)
+  }
+  nameWrap.append(document.createTextNode("  " + summarizeArgs(name, argsRaw)))
+  summary.appendChild(nameWrap)
+  const state = el("span", "tool-state", "…")
+  summary.appendChild(state)
+  const pre = el("pre")
+  pre.dataset.scrollable = "" // nested scroll region: wheel here must not pause follow mode
+  card.append(summary, pre)
+  group.__body.appendChild(card) // inside the group's disclosure, under the activity heading
+  card.__state = state
+  card.__pre = pre
+  card.__nameShimmer = nameShimmer
+  toolCards.set(callID, card)
+  return card
+}
+function finishToolCard(card, output, isError) {
+  card.__nameShimmer?.setActive(false) // crossfade back to plain text, sweep finishes fading
+  card.__nameShimmer = null
+  card.__state.textContent = isError ? "✗" : "✓"
+  card.__state.className = "tool-state " + (isError ? "err" : "ok")
+  card.__pre.textContent = String(output ?? "")
+}
+
+// ---- permission cards (answered over HTTP, like the CLI's y/n prompt) ----
+function addPermissionCard(id, question) {
+  if (permissionCards.has(id)) return
+  const requestSessionID = sessionID
+  const card = el("div", "permission")
+  card.appendChild(el("div", "perm-title", "Permission needed"))
+  const pre = el("pre")
+  pre.dataset.scrollable = ""
+  pre.textContent = question
+  card.appendChild(pre)
+  const row = el("div", "perm-buttons")
+  for (const [label, answer, cls] of [["Yes", "yes", "primary"], ["No", "no", ""], ["Always", "always", ""]]) {
+    const b = el("button", cls, label)
+    b.onclick = async () => {
+      try {
+        await api("/api/permission", { id, answer, sessionID: requestSessionID })
+        removePermissionCard(id)
+      } catch { /* allow a retry on connection failure */ }
+    }
+    row.appendChild(b)
+  }
+  card.appendChild(row)
+  permissionCards.set(id, card)
+  chat.appendChild(card)
+}
+
+function removePermissionCard(id) {
+  permissionCards.get(id)?.remove()
+  permissionCards.delete(id)
+}
+
+// ---- event stream (the same bus events the CLI renders) ----
+function onEvent(ev) {
+  const p = ev.properties ?? {}
+  switch (ev.type) {
+    case "message.user":
+      if (!running) setRunning(true)
+      // Queued prompts enter the transcript when the runner promotes them.
+      addUserBubble(p.text, thinkingEl?.root.parentElement)
+      break
+    case "message.step.started":
+      if (running) showThinking()
+      break
+    case "message.part.reasoning": {
+      hideThinking() // the Thinking section replaces the bare heading once reasoning streams
+      const sec = reasoningSections.get(p.stepID) ?? addReasoningSection(p.stepID)
+      sec.part.append(p.delta ?? "", performance.now() / 1000)
+      break
+    }
+    case "message.part.reasoning.done": {
+      const sec = reasoningSections.get(p.stepID)
+      if (sec) {
+        const full = p.text ?? ""
+        if (sec.part.drip.text === full) sec.part.finish() // drains over 90 ms
+        else sec.part.settle(full)
+        sec.shimmer.setActive(false)
+      }
+      break
+    }
+    case "message.part.text": {
+      hideThinking()
+      const sec = reasoningSections.get(p.stepID)
+      if (sec) {
+        if (sec.details.open) sec.details.open = false // the answer started: fold the thinking
+        sec.shimmer.setActive(false)
+      }
+      if (!currentPart || openTextStep !== p.stepID) {
+        if (currentPart) currentPart.finish() // a new step's text is a new bubble
+        currentPart = new StreamingPart(assistantBubble())
+        openTextStep = p.stepID
+      }
+      currentPart.append(p.delta ?? "", performance.now() / 1000)
+      break
+    }
+    case "message.part.text.done": {
+      // The step's authoritative full text (published after its tools settle). Reconcile with
+      // the part we already rendered: same text → just finish (drains over 90 ms); different
+      // text → resync, e.g. deltas missed across a reload.
+      const full = p.text ?? ""
+      if (currentPart && openTextStep === p.stepID) {
+        if (currentPart.drip.text === full) currentPart.finish()
+        else currentPart.settle(full)
+        currentPart = null
+        openTextStep = null
+      } else if (full && !currentPart) {
+        new StreamingPart(assistantBubble()).settle(full) // reload resync
+      }
+      break
+    }
+    case "message.part.tool.called":
+      hideThinking()
+      closeCurrentPart() // the step's text is final; tools take over (text.done will reconcile)
+      addToolCard(p.callID, p.name, p.arguments)
+      break
+    case "message.part.tool.result": {
+      const card = toolCards.get(p.callID)
+      if (card) finishToolCard(card, p.output, p.isError)
+      break
+    }
+    case "message.step.ended":
+      resetCurrentPart()
+      reasoningSections.get(p.stepID)?.shimmer.setActive(false)
+      break
+    case "session.turn.interrupted":
+      resetCurrentPart()
+      hideThinking()
+      addNotice("(interrupted)")
+      break
+    case "session.error":
+      resetCurrentPart()
+      hideThinking()
+      addNotice("error: " + p.error, true)
+      break
+    case "session.retry":
+      addNotice(`Model retry · attempt ${p.attempt} in ${(p.delayMs / 1000).toFixed(1)}s`)
+      break
+    case "session.compaction.started":
+      if (!running) setRunning(true)
+      hideThinking()
+      addNotice("compacting history…")
+      break
+    case "session.compaction.done":
+      addNotice("history compacted")
+      break
+    case "permission.request":
+      addPermissionCard(p.id, p.question)
+      break
+    case "permission.answered":
+      removePermissionCard(p.id)
+      break
+    case "session.queue.changed":
+      queueRevision += 1
+      renderQueue(p)
+      break
+    case "session.idle":
+      setRunning(false)
+      refreshStats()
+      break
+    default:
+      break
+  }
+}
+
+function renderQueue({ paused = false, prompts = [] } = {}) {
+  pendingQueue.hidden = prompts.length === 0
+  resumeQueueBtn.hidden = !paused || pendingQueue.hidden
+  pendingQueueLabel.textContent = `${prompts.length} queued prompt${prompts.length === 1 ? "" : "s"}${paused ? " · paused" : ""}`
+  pendingQueuePrompts.replaceChildren(...prompts.map(({ text }) => el("li", "", text)))
+  renderComposer()
+}
+
+function renderComposer() {
+  const hasDraft = Boolean(input.value.trim())
+  const stop = running && !hasDraft
+  const action = stop ? "Stop" : running ? "Steer" : "Send"
+  sendBtn.dataset.action = action.toLowerCase()
+  sendBtn.setAttribute("aria-label", action)
+  sendBtn.title = stop ? "Stop the current turn (Esc)" : `${action} (Enter)`
+  sendGlyph.textContent = stop ? "" : "↑"
+  sendBtn.disabled = !sessionID || stopPending || (!stop && (!hasDraft || !eventsReady))
+  queueBtn.hidden = !running || !hasDraft
+  queueBtn.disabled = !eventsReady || stopPending
+  resumeQueueBtn.disabled = !eventsReady || running || stopPending
+  input.placeholder = running ? "Add follow-up…" : "Ask anything…"
+}
+
+function setRunning(value) {
+  running = value
+  asSetWorking(value) // the auto-scroll machine's `working` signal (create-auto-scroll.tsx)
+  if (value) showThinking()
+  else {
+    stopPending = false
+    finishAllParts()
+    hideThinking()
+  }
+  dotEl.className = "dot " + (value ? "running" : "idle")
+  statusEl.textContent = value ? "running" : "idle"
+  renderComposer()
+}
+
+async function refreshStats() {
+  const selectedSession = sessionID
+  const queueAtRequest = queueRevision
+  if (!selectedSession) return
+  try {
+    const s = await api(`/api/sessions/${selectedSession}/status`)
+    if (sessionID !== selectedSession) return
+    statsEl.textContent =
+      `${sessionID} · ${s.steps} step${s.steps === 1 ? "" : "s"} · ` +
+      `${s.usage.input} in / ${s.usage.output} out tokens` +
+      (s.running ? " · running" : "")
+    if (s.running !== running) setRunning(s.running)
+    if (s.queue && queueRevision === queueAtRequest) renderQueue(s.queue)
+  } catch { /* server restarted? */ }
+}
+
+function connectEvents() {
+  if (es) es.close()
+  eventsReady = false
+  renderComposer()
+  const connectedSessionID = sessionID
+  const connection = new EventSource(`/api/events?session=${encodeURIComponent(connectedSessionID)}`)
+  es = connection
+  connection.onopen = async () => {
+    if (es !== connection || sessionID !== connectedSessionID) return
+    // The server replays only questions that are still pending on this connection.
+    for (const id of permissionCards.keys()) removePermissionCard(id)
+    await refreshStats()
+    if (es !== connection || sessionID !== connectedSessionID || connection.readyState !== EventSource.OPEN) return
+    eventsReady = true
+    renderComposer()
+  }
+  connection.onerror = () => {
+    if (es !== connection || sessionID !== connectedSessionID) return
+    eventsReady = false
+    renderComposer()
+  }
+  connection.onmessage = (msg) => {
+    if (es !== connection || sessionID !== connectedSessionID) return
+    try { onEvent(JSON.parse(msg.data)) } catch { /* ping/keepalive */ }
+  }
+}
+
+async function renderHistory() {
+  chat.innerHTML = ""
+  toolCards.clear()
+  permissionCards.clear()
+  reasoningSections.clear()
+  currentPart = null
+  openTextStep = null
+  for (const part of [...activeParts]) activeParts.delete(part) // bubbles are gone; drop the tickers
+  const { messages } = await api(`/api/sessions/${sessionID}/messages`)
+  for (const m of messages) {
+    if (m.synthetic) continue // compaction summaries / continue prompts are context, not chat
+    if (m.role === "user") addUserBubble(m.content)
+    else if (m.role === "assistant") {
+      if (m.reasoning) addSettledThinking(m.reasoning) // folded "Thinking" section, as in history
+      if (m.content) addUserBubbleLike("assistant", m.content)
+      for (const tc of m.toolCalls ?? []) addToolCard(tc.id, tc.name, tc.arguments, true)
+    } else if (m.role === "tool") {
+      const card = toolCards.get(m.toolCallId)
+      if (card) finishToolCard(card, m.content, m.isError)
+    }
+  }
+}
+function addUserBubbleLike(role, text) {
+  const wrap = el("div", "msg " + role)
+  if (role === "assistant") {
+    // History renders as Markdown too — the same transparent row as live replies (turn_text.rs).
+    const bubble = el("div", "md-root")
+    bubble.innerHTML = mdRender(text)
+    wrap.appendChild(bubble)
+  } else {
+    const bubble = el("div", "bubble")
+    bubble.textContent = text
+    wrap.appendChild(bubble)
+  }
+  chat.appendChild(wrap)
+}
+
+// ---- input ----
+form.addEventListener("submit", async (e) => {
+  e.preventDefault()
+  const draft = input.value
+  const text = draft.trim()
+  const selectedSession = sessionID
+  if (!selectedSession || stopPending) return
+  if (!text) {
+    if (e.submitter === sendBtn) await stopCurrentTurn()
+    return
+  }
+  if (!eventsReady) return
+  const wasRunning = running
+  const queued = wasRunning && e.submitter === queueBtn
+  const delivery = wasRunning && !queued ? "steer" : "input"
+  input.value = ""
+  resizeInput()
+  if (wasRunning) renderComposer()
+  else setRunning(true)
+  input.focus()
+  const request = api(`/api/sessions/${selectedSession}/prompt`, { text, delivery, deferIfParked: wasRunning })
+  if (!wasRunning) turnAdmission = request
+  try {
+    await request
+  } catch (err) {
+    if (sessionID !== selectedSession) return
+    if (!input.value) input.value = draft
+    resizeInput()
+    addNotice("error: " + err.message, true)
+    if (wasRunning) renderComposer()
+    else setRunning(false)
+  } finally {
+    if (turnAdmission === request) turnAdmission = null
+  }
+})
+sendBtn.addEventListener("click", (e) => {
+  // A double-click on Send must not hit the Stop state on its second click.
+  if (e.detail > 1 && sendBtn.dataset.action === "stop") e.preventDefault()
+})
+input.addEventListener("keydown", (e) => {
+  if (e.isComposing || e.keyCode === 229) return
+  if (e.key !== "Enter" || e.shiftKey || e.altKey) return
+  e.preventDefault()
+  if (e.repeat || !input.value.trim() || !eventsReady || stopPending) return
+  const queue = running && (e.ctrlKey || e.metaKey)
+  form.requestSubmit(queue ? queueBtn : sendBtn)
+})
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape" || !running || e.isComposing || e.keyCode === 229 || e.defaultPrevented) return
+  e.preventDefault()
+  if (!e.repeat) void stopCurrentTurn()
+})
+function resizeInput() {
+  input.style.height = "auto"
+  if (input.value) input.style.height = Math.min(input.scrollHeight, 160) + "px"
+}
+input.addEventListener("input", () => {
+  resizeInput()
+  renderComposer()
+})
+async function stopCurrentTurn() {
+  const selectedSession = sessionID
+  if (!selectedSession || !running || stopPending) return
+  stopPending = true
+  renderComposer()
+  try {
+    // Stop must reach the server after a just-submitted Send or Resume.
+    if (turnAdmission) await turnAdmission.catch(() => {})
+    await api(`/api/sessions/${selectedSession}/interrupt`, {})
+  } catch (err) {
+    if (sessionID !== selectedSession) return
+    stopPending = false
+    renderComposer()
+    addNotice("error: " + err.message, true)
+  }
+}
+resumeQueueBtn.onclick = async () => {
+  const selectedSession = sessionID
+  if (!selectedSession || resumeQueueBtn.hidden || resumeQueueBtn.disabled) return
+  setRunning(true)
+  const request = api(`/api/sessions/${selectedSession}/resume`, {})
+  turnAdmission = request
+  try {
+    await request
+  } catch (err) {
+    if (sessionID !== selectedSession) return
+    setRunning(false)
+    addNotice("error: " + err.message, true)
+  } finally {
+    if (turnAdmission === request) turnAdmission = null
+  }
+}
+compactBtn.onclick = async () => {
+  try { await api(`/api/sessions/${sessionID}/compact`, {}) } catch { /* ignore */ }
+}
+newBtn.onclick = async () => {
+  try {
+    const { sessionID: id } = await api("/api/session", {})
+    es?.close()
+    eventsReady = false
+    turnAdmission = null
+    sessionID = id
+    setRunning(false)
+    renderQueue()
+    history.replaceState(null, "", "?session=" + sessionID)
+    asReset() // fresh mount: drop any paused state from the previous session
+    await renderHistory()
+    asDispatch({ type: "scroll.bottom", force: true })
+    connectEvents()
+  } catch (err) {
+    addNotice("error: " + err.message, true)
+  }
+}
+
+// ---- boot ----
+;(async function boot() {
+  try {
+    const config = await api("/api/config")
+    const split = config.model.lastIndexOf("/")
+    if (split < 0) metaEl.textContent = config.model
+    else metaEl.replaceChildren(el("span", "model-prefix", `${config.model.slice(0, split)} / `), config.model.slice(split + 1))
+    metaEl.title = config.model
+    effortEl.textContent = config.reasoningEffort ?? ""
+    effortEl.hidden = !config.reasoningEffort
+    const params = new URLSearchParams(location.search)
+    sessionID = params.get("session")
+    if (!sessionID) sessionID = (await api("/api/session", {})).sessionID
+    history.replaceState(null, "", "?session=" + sessionID)
+    await renderHistory()
+    asDispatch({ type: "scroll.bottom", force: true }) // the hook pins to the bottom on mount
+    connectEvents()
+    input.focus()
+  } catch (err) {
+    metaEl.textContent = "failed to start: " + err.message
+    metaEl.title = metaEl.textContent
+  }
+})()
+</script>
+</body>
+</html>
